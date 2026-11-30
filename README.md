@@ -1,44 +1,34 @@
-# Automacao SiTef com Playwright
+# Automação SiTef com Playwright
 
-Automacao dos relatorios e downloads do portal SiTef para Windows, usando
-Playwright para controlar o navegador e aguardar os downloads.
+Automação da geração e do download de relatórios do portal SiTef para Windows, utilizando Playwright para controlar o navegador e aguardar os arquivos.
 
 ## Instalar e executar
 
-1. Instale Python 3.
+1. Instale o **Python 3**.
 2. Copie `.env.example` para `.env` e preencha as credenciais e os caminhos.
-3. Execute `Mover.bat`. Ele cria o ambiente virtual, instala as dependencias,
-   instala o Chromium do Playwright e executa o fluxo completo (modo 1).
+3. Execute `Mover.bat`. O script cria o ambiente virtual, instala as dependências e o Chromium do Playwright, e executa o fluxo completo (`modo 1`).
 
-Para executar um modo diretamente:
+Para rodar um modo específico diretamente:
 
 ```powershell
 .\.venv\Scripts\python.exe app.py 1
 .\.venv\Scripts\python.exe app.py 2
 ```
 
-- `1`: consulta as transacoes de ontem, gera o XLSX e baixa o relatorio.
-- `2`: baixa o primeiro arquivo disponivel, sem gerar um novo relatorio.
+* `1`: consulta as transações do dia anterior, gera o `.xlsx` e baixa o relatório.
+* `2`: sem gerar um novo relatório, baixa o primeiro arquivo da lista se ele for um `.xlsx` com `TRANSACOES_DETALHES` no nome.
 
-A automacao usa o Chromium em modo headless, sem abrir uma janela. Para
-agendar a execucao diaria, configure o Agendador de Tarefas para iniciar
-`Mover.bat`; o usuario precisa ter permissao para acessar o portal e a pasta
-de destino.
+A automação roda o Chromium em modo *headless* (sem interface gráfica). Para agendar a execução diária, configure o **Agendador de Tarefas** do Windows para executar `Mover.bat` com um usuário que tenha permissão no portal e na pasta de destino.
+Selecione **Executar estando o usuário conectado ou não**. A conta da tarefa precisa ter acesso ao portal e ao compartilhamento de rede; configure o computador para não entrar em suspensão durante a execução.
 
-## Configuracao por computador
+## Configuração por máquina
 
-- `USU_PJEU`, `USU_ACM`, `PASS_PJEU` e `PASS_ACM`: credenciais das contas.
-  `PASS` pode ser usado como senha comum.
-- `URL_SITEF`: endereco do portal; o codigo inclui o endereco padrao.
-- `CAMINHO_CHROME`: opcional; caminho para um executavel do Chrome. Vazio usa
-  o Chromium instalado pelo Playwright.
-- `CAMINHO_PERFIL`: opcional; vazio usa pastas separadas em `%LOCALAPPDATA%`
-  para cada conta.
-- `DIRETORIO_DOWNLOADS`: opcional; vazio usa a pasta Downloads do usuario.
-- `PASTA_DESTINO`: configure uma pasta gravavel. O padrao do codigo e um
-  compartilhamento de rede interno, que so funciona em computadores com acesso
-  a essa rede.
+* `USU_PJEU`, `USU_ACM`, `PASS_PJEU` e `PASS_ACM`: credenciais das contas (`PASS` pode ser usado como senha comum, caso aplicável).
+* `URL_SITEF`: URL do portal SiTef (já possui valor padrão no código).
+* `CAMINHO_CHROME`: opcional; caminho para um executável do Google Chrome. Se vazio, usa o Chromium gerenciado pelo Playwright.
+* `CAMINHO_PERFIL`: opcional; se vazio, cria perfis separados em `%LOCALAPPDATA%` para cada conta.
+* `DIRETORIO_DOWNLOADS`: opcional; se vazio, usa a pasta `Downloads` do usuário.
+* `PASTA_DESTINO`: informe um diretório com permissão de escrita. O `.env.example` aponta para `C:\Users\Public\Documents\registrossitef`; se a variável estiver vazia ou ausente, o código usa `\\10.1.10.100\arquivos\registrossitef`, um compartilhamento de rede interno que só funciona em máquinas conectadas a ele.
 
-Cada computador precisa ter acesso ao portal, credenciais validas e permissao
-de escrita no destino. O arquivo `.env` e os perfis do navegador contem dados
-sensíveis; nao os compartilhe nem os inclua em backups sem protecao.
+
+> **Escopo:** Esta automação foi criada exclusivamente para agilizar a coleta de relatórios — substituindo uma rotina antes feita manualmente — e não substitui nem se confunde com as demais demandas ou filas da equipe de TI.
