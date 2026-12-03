@@ -1,12 +1,15 @@
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from typing import Generator
 
 from dotenv import load_dotenv
@@ -19,12 +22,104 @@ from .conector import (
     inserir_transacoes_pjeu,
 )
 from .transformacao import transformar_arquivo
+from .telegram_notifier import enviar_mensagem
 
 
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
 load_dotenv(PASTA_PROJETO / ".env")
 
 CONTAS = ("PJEU", "ACM")
+
+
+def formatar_relatorio_execucao(resumo: dict) -> str:
+    """Monta a mensagem final com o resultado, os arquivos, a carga e a duração."""
+    inicio = resumo["inicio"]
+    fim = resumo["fim"]
+    duracao = int((fim - inicio).total_seconds())
+    icone = "✅" if resumo["status"] == "SUCESSO" else "❌"
+    modo = (
+        "Gerar relatório do dia anterior"
+        if resumo["modo"] == "1"
+        else "Baixar relatório disponível"
+    )
+
+    linhas = [
+        f"{icone} RELATÓRIO DA AUTOMAÇÃO SITeF",
+        f"Status: {resumo['status']}",
+        f"Modo: {modo}",
+        f"Período solicitado: {resumo['periodo']}",
+        f"Início: {inicio:%d/%m/%Y %H:%M:%S}",
+        f"Término: {fim:%d/%m/%Y %H:%M:%S}",
+        f"Duração: {duracao // 60} min {duracao % 60} s",
+        "",
+    ]
+
+    for conta in CONTAS:
+        arquivo = resumo["arquivos"].get(conta)
+        estado = resumo["downloads"].get(conta, "Não concluído")
+        detalhe = f" — {arquivo}" if arquivo else ""
+        linhas.append(f"{conta}: {estado}{detalhe}")
+
+    linhas.extend(
+        [
+            "",
+            f"PJEU — linhas processadas: {resumo['linhas']}",
+            f"Oracle de teste: {resumo['oracle_status']}",
+        ]
+    )
+    if resumo["inseridas"] is not None:
+        linhas.append(f"Transações inseridas: {resumo['inseridas']}")
+        linhas.append(f"Já existentes ignoradas: {resumo['ignoradas']}")
+    if resumo["erro"]:
+        linhas.extend(
+            [
+                "",
+                f"Etapa da falha: {resumo['etapa']}",
+                f"Detalhe: {resumo['erro']}",
+            ]
+        )
+    if resumo["pasta_temporaria"]:
+        linhas.append(
+            f"Pasta temporária restante: {resumo['pasta_temporaria']}"
+        )
+
+    return "\n".join(linhas)
+
+
+def resumir_erro(erro: str) -> str:
+    """Limita o erro enviado e remove valores de credenciais configuradas."""
+    for variavel in (
+        "PASS_PJEU",
+        "PASS_ACM",
+        "PASS",
+        "ORACLE_T_PASSWORD",
+        "TELEGRAM_BOT_TOKEN",
+    ):
+        segredo = os.getenv(variavel, "")
+        if segredo:
+            erro = re.sub(
+                rf"(?<!\w){re.escape(segredo)}(?!\w)",
+                "[redigido]",
+                erro,
+            )
+    limite = 700
+    return erro if len(erro) <= limite else erro[: limite - 3] + "..."
+
+
+def registrar_downloads_parciais(manifesto: Path, resumo: dict) -> None:
+    """Registra no resumo os arquivos que o app conseguiu baixar antes de falhar."""
+    if not manifesto.is_file():
+        return
+
+    for linha in manifesto.read_text(encoding="utf-8").splitlines():
+        partes = linha.split("\t", maxsplit=1)
+        if len(partes) != 2:
+            continue
+        conta, caminho = partes
+        conta = conta.upper()
+        if conta in CONTAS:
+            resumo["arquivos"][conta] = Path(caminho).name
+            resumo["downloads"][conta] = "Baixado e arquivado"
 
 
 @contextmanager
@@ -210,12 +305,13 @@ def marcar_relatorios_processados(arquivos: dict[str, Path]) -> None:
         print(f"Relatório {conta} marcado como processado: {destinos[conta]}")
 
 
-def executar_pipeline(modo: str) -> int:
+def executar_pipeline(modo: str, resumo: dict) -> int:
     """Baixa PJEU e ACM, carrega apenas PJEU no Oracle e limpa cópias temporárias."""
     pasta_entrada = None
     concluido = False
 
     try:
+        resumo["etapa"] = "Bloqueio e preparação"
         with bloquear_execucao():
             pasta_destino = Path(
                 os.getenv("PASTA_DESTINO")
@@ -230,11 +326,17 @@ def executar_pipeline(modo: str) -> int:
             pasta_entrada = Path(
                 tempfile.mkdtemp(prefix=".sitef_run_", dir=str(pasta_downloads))
             )
+            resumo["pasta_temporaria"] = str(pasta_entrada)
             manifesto_downloads = pasta_entrada / "downloads.txt"
 
             ambiente_app = os.environ.copy()
             ambiente_app["PASTA_DESTINO"] = str(pasta_destino)
             ambiente_app["SITEF_MANIFEST_DOWNLOADS"] = str(manifesto_downloads)
+            arquivo_erro_app = pasta_entrada / "erro_app.txt"
+            ambiente_app["SITEF_ERRO_APP"] = str(arquivo_erro_app)
+            if modo == "1":
+                ambiente_app["SITEF_DATA_RELATORIO"] = resumo["periodo"]
+            resumo["etapa"] = "Login e download dos relatórios SiTef"
             resultado_app = subprocess.run(
                 [
                     sys.executable,
@@ -247,16 +349,32 @@ def executar_pipeline(modo: str) -> int:
                 check=False,
             )
             if resultado_app.returncode != 0:
+                registrar_downloads_parciais(manifesto_downloads, resumo)
+                if arquivo_erro_app.is_file():
+                    detalhe = arquivo_erro_app.read_text(
+                        encoding="utf-8",
+                        errors="replace",
+                    ).strip()
+                else:
+                    detalhe = "O aplicativo não registrou o detalhe da falha."
+                resumo["erro"] = resumir_erro(
+                    f"{detalhe} (código {resultado_app.returncode})"
+                )
                 print(
                     f"A automação SiTef falhou (código {resultado_app.returncode})."
                 )
                 return resultado_app.returncode
 
+            resumo["etapa"] = "Validação e cópia dos downloads"
             arquivos_arquivados = copiar_downloads_manifestados(
                 manifesto_downloads,
                 pasta_destino,
                 pasta_entrada,
             )
+            for conta, arquivo in arquivos_arquivados.items():
+                resumo["arquivos"][conta] = arquivo.name
+                resumo["downloads"][conta] = "Baixado e arquivado"
+
             arquivos_pjeu = list(
                 (pasta_entrada / "PJEU").glob("*TRANSACOES_DETALHES*.xlsx")
             )
@@ -265,10 +383,21 @@ def executar_pipeline(modo: str) -> int:
                     "Era esperado exatamente um relatório PJEU para processar."
                 )
 
+            resumo["etapa"] = "Transformação do relatório PJEU"
             relatorio_pjeu = transformar_arquivo(str(arquivos_pjeu[0]))
             linhas = linhas_para_oracle(relatorio_pjeu)
+            resumo["linhas"] = len(linhas)
+
+            resumo["etapa"] = "Gravação no Oracle de teste"
             inseridas = inserir_transacoes_pjeu(linhas)
             ignoradas = len(linhas) - inseridas
+            resumo["inseridas"] = inseridas
+            resumo["ignoradas"] = ignoradas
+            resumo["oracle_status"] = (
+                "Commit confirmado"
+                if linhas
+                else "Sem linhas para enviar ao banco"
+            )
             print(
                 f"{inseridas} transações inseridas e {ignoradas} já "
                 "existentes ignoradas no Oracle de teste."
@@ -282,6 +411,7 @@ def executar_pipeline(modo: str) -> int:
             return 0
     finally:
         if concluido:
+            resumo["etapa"] = "Limpeza de arquivos temporários"
             pastas_temporarias = (pasta_entrada,)
             falhas_limpeza = []
             for pasta in pastas_temporarias:
@@ -296,6 +426,7 @@ def executar_pipeline(modo: str) -> int:
                     "Pipeline concluído, mas não foi possível limpar as "
                     f"pastas temporárias: {'; '.join(falhas_limpeza)}"
                 )
+            resumo["pasta_temporaria"] = None
             print("Cópias de processamento temporárias removidas.")
         else:
             if pasta_entrada is not None:
@@ -309,7 +440,48 @@ def main() -> int:
     )
     parser.add_argument("modo", nargs="?", choices=("1", "2"), default="1")
     argumentos = parser.parse_args()
-    return executar_pipeline(argumentos.modo)
+    inicio = datetime.now().astimezone()
+    periodo = (
+        (inicio.date() - timedelta(days=1)).strftime("%d/%m/%Y")
+        if argumentos.modo == "1"
+        else "Relatório já disponível (modo 2)"
+    )
+    resumo = {
+        "inicio": inicio,
+        "fim": inicio,
+        "modo": argumentos.modo,
+        "periodo": periodo,
+        "etapa": "Inicialização",
+        "status": "FALHA",
+        "downloads": {conta: "Não concluído" for conta in CONTAS},
+        "arquivos": {},
+        "linhas": 0,
+        "inseridas": None,
+        "ignoradas": None,
+        "oracle_status": "Carga não iniciada",
+        "erro": None,
+        "pasta_temporaria": None,
+    }
+
+    codigo = 1
+    try:
+        codigo = executar_pipeline(argumentos.modo, resumo)
+        resumo["status"] = "SUCESSO" if codigo == 0 else "FALHA"
+    except Exception as erro:
+        resumo["status"] = "FALHA"
+        resumo["erro"] = resumir_erro(f"{type(erro).__name__}: {erro}")
+        print(f"Falha na etapa '{resumo['etapa']}': {erro}", file=sys.stderr)
+        traceback.print_exc()
+        codigo = 1
+    finally:
+        resumo["fim"] = datetime.now().astimezone()
+        if enviar_mensagem(formatar_relatorio_execucao(resumo)) != 0:
+            print(
+                "Não foi possível enviar o relatório final pelo Telegram.",
+                file=sys.stderr,
+            )
+
+    return codigo
 
 
 if __name__ == "__main__":
