@@ -2,6 +2,7 @@ import argparse
 import os
 import re
 import shutil
+import sys
 import time
 import unicodedata
 from datetime import date, timedelta
@@ -458,21 +459,35 @@ def escolher_modo() -> str:
     return modo
 
 #================================================================================================================
-#VALIDA URL_SITEF E INICIA O PROCESSAMENTO DE CADA CONTA CONFIGURADA, ENVIANDO MENSAGENS DE STATUS PELO TELEGRAM
+#VALIDA URL_SITEF E INICIA O PROCESSAMENTO DAS CONTAS CONFIGURADAS
 #================================================================================================================
 def main() -> None:
-    if not URL_SITEF:
-        raise ValueError("Configure URL_SITEF no arquivo .env.")
+    try:
+        if not URL_SITEF:
+            raise ValueError("Configure URL_SITEF no arquivo .env.")
 
-    modo = escolher_modo()
-    ontem = (date.today() - timedelta(days=1)).strftime("%d/%m/%Y")
-    enviar_mensagem(f"Automação SiTef iniciada no modo {modo}.")
-    with sync_playwright() as playwright:
-        for usuario_env in CONTAS:
-            processar_conta(playwright, usuario_env, modo, ontem)
-            enviar_mensagem(
-                f"Processamento da conta {usuario_env} concluído."
-            )
+        modo = escolher_modo()
+        ontem = os.getenv("SITEF_DATA_RELATORIO") or (
+            date.today() - timedelta(days=1)
+        ).strftime("%d/%m/%Y")
+        with sync_playwright() as playwright:
+            for usuario_env in CONTAS:
+                processar_conta(playwright, usuario_env, modo, ontem)
+    except Exception as erro:
+        caminho_erro = os.getenv("SITEF_ERRO_APP")
+        if caminho_erro:
+            try:
+                Path(caminho_erro).write_text(
+                    f"{type(erro).__name__}: {erro}",
+                    encoding="utf-8",
+                )
+            except OSError as erro_arquivo:
+                print(
+                    f"Não foi possível registrar o erro da automação: "
+                    f"{erro_arquivo}",
+                    file=sys.stderr,
+                )
+        raise
 
 
 if __name__ == "__main__":
