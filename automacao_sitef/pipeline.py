@@ -1,7 +1,6 @@
 import argparse
 from contextlib import contextmanager
 from decimal import Decimal
-import msvcrt
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +10,7 @@ import tempfile
 from typing import Generator
 
 from dotenv import load_dotenv
+from filelock import FileLock, Timeout
 import pandas as pd
 
 from .conector import (
@@ -29,18 +29,11 @@ CONTAS = ("PJEU", "ACM")
 
 @contextmanager
 def bloquear_execucao() -> Generator[None, None, None]:
-    caminho_lock = PASTA_PROJETO / ".sitef_pipeline.lock"
-    arquivo_lock = caminho_lock.open("a+b")
-    arquivo_lock.seek(0, os.SEEK_END)
-    if arquivo_lock.tell() == 0:
-        arquivo_lock.write(b"\0")
-        arquivo_lock.flush()
-    arquivo_lock.seek(0)
-
+    """Garante que apenas uma execução do pipeline rode por vez em cada sistema."""
+    lock = FileLock(str(PASTA_PROJETO / ".sitef_pipeline.lock"))
     try:
-        msvcrt.locking(arquivo_lock.fileno(), msvcrt.LK_NBLCK, 1)
-    except OSError as erro:
-        arquivo_lock.close()
+        lock.acquire(timeout=0)
+    except Timeout as erro:
         raise RuntimeError(
             "Já existe outra execução do pipeline em andamento."
         ) from erro
@@ -48,12 +41,10 @@ def bloquear_execucao() -> Generator[None, None, None]:
     try:
         yield
     finally:
-        arquivo_lock.seek(0)
-        msvcrt.locking(arquivo_lock.fileno(), msvcrt.LK_UNLCK, 1)
-        arquivo_lock.close()
-
+        lock.release()
 
 def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
+    """Valida e converte o relatório PJEU em tuplas na ordem das colunas Oracle."""
     colunas_transformadas = tuple(
         "TERMINALLOGICA" if coluna == "TERMINALLOGICO" else coluna
         for coluna in COLUNAS_TABELA_PJEU
@@ -104,7 +95,8 @@ def copiar_downloads_manifestados(
     manifesto: Path,
     pasta_destino: Path,
     pasta_entrada: Path,
-) -> None:
+) -> dict[str, Path]:
+    """Valida os downloads registrados e copia PJEU e ACM para pastas temporárias."""
     if not manifesto.is_file():
         raise RuntimeError("O aplicativo não registrou os arquivos baixados.")
 
@@ -146,8 +138,80 @@ def copiar_downloads_manifestados(
         pasta_conta.mkdir(parents=True, exist_ok=True)
         shutil.copy2(arquivo, pasta_conta / arquivo.name)
 
+    return arquivos_por_conta
+
+
+def validar_destinos_relatorios(arquivos: dict[str, Path]) -> dict[str, Path]:
+    """Confere os relatórios e calcula nomes ._xlsx sem sobrescrever marcadores existentes."""
+    if set(arquivos) != set(CONTAS):
+        raise RuntimeError(
+            "Era esperado um relatório arquivado para PJEU e outro para ACM."
+        )
+
+    ausentes = [
+        str(arquivo)
+        for arquivo in arquivos.values()
+        if not arquivo.is_file()
+    ]
+    if ausentes:
+        raise FileNotFoundError(
+            "Relatórios arquivados não encontrados: " + ", ".join(ausentes)
+        )
+
+    destinos = {
+        conta: arquivo.with_suffix("._xlsx")
+        for conta, arquivo in arquivos.items()
+    }
+    conflitos = [
+        str(destino)
+        for destino in destinos.values()
+        if destino.exists()
+    ]
+    if conflitos:
+        raise FileExistsError(
+            "Já existe arquivo marcado como processado: "
+            + ", ".join(conflitos)
+        )
+
+    return destinos
+
+
+def marcar_relatorios_processados(arquivos: dict[str, Path]) -> None:
+    """Renomeia os relatórios para ._xlsx e tenta restaurá-los se houver falha."""
+    renomeados = []
+    try:
+        destinos = validar_destinos_relatorios(arquivos)
+        for conta in CONTAS:
+            origem = arquivos[conta]
+            destino = destinos[conta]
+            origem.rename(destino)
+            renomeados.append((origem, destino))
+    except OSError as erro:
+        falhas_rollback = []
+        for origem, destino in reversed(renomeados):
+            try:
+                destino.rename(origem)
+            except OSError as erro_rollback:
+                falhas_rollback.append(
+                    f"{destino} -> {origem}: {erro_rollback}"
+                )
+
+        detalhe = (
+            " Falha ao restaurar: " + "; ".join(falhas_rollback)
+            if falhas_rollback
+            else ""
+        )
+        raise RuntimeError(
+            "A carga Oracle foi confirmada, mas não foi possível marcar "
+            f"os relatórios como processados.{detalhe}"
+        ) from erro
+
+    for conta in CONTAS:
+        print(f"Relatório {conta} marcado como processado: {destinos[conta]}")
+
 
 def executar_pipeline(modo: str) -> int:
+    """Baixa PJEU e ACM, carrega apenas PJEU no Oracle e limpa cópias temporárias."""
     pasta_entrada = None
     concluido = False
 
@@ -188,7 +252,7 @@ def executar_pipeline(modo: str) -> int:
                 )
                 return resultado_app.returncode
 
-            copiar_downloads_manifestados(
+            arquivos_arquivados = copiar_downloads_manifestados(
                 manifesto_downloads,
                 pasta_destino,
                 pasta_entrada,
@@ -210,6 +274,9 @@ def executar_pipeline(modo: str) -> int:
                 "existentes ignoradas no Oracle de teste."
             )
 
+            # Temporariamente, os relatórios permanecem com extensão .xlsx.
+            # A chamada abaixo pode ser reativada para marcá-los como processados.
+            # marcar_relatorios_processados(arquivos_arquivados)
             concluido = True
             print("A carga PJEU no Oracle de teste foi concluída.")
             return 0
@@ -236,6 +303,7 @@ def executar_pipeline(modo: str) -> int:
 
 
 def main() -> int:
+    """Lê o modo pela linha de comando e inicia o pipeline."""
     parser = argparse.ArgumentParser(
         description="Baixa o relatório PJEU e grava as transações no Oracle."
     )
