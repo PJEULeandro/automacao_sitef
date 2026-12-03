@@ -8,6 +8,7 @@ import pandas as pd
 
 # --- FUNÇÕES DE PROTEÇÃO DE LAYOUT ---
 def normalizar_texto(texto):
+    """Remove acentos e espaços externos e converte texto para minúsculas."""
     if not isinstance(texto, str):
         return str(texto)
     texto = unicodedata.normalize("NFKD", texto)
@@ -16,6 +17,7 @@ def normalizar_texto(texto):
 
 
 def encontrar_linha_cabecalho(caminho_arquivo):
+    """Localiza no início do XLSX ou CSV a linha que contém Data e NSU."""
     if caminho_arquivo.lower().endswith(".csv"):
         df_temp = pd.read_csv(caminho_arquivo, sep=";", header=None, nrows=25, encoding="latin1")
     else:
@@ -31,7 +33,7 @@ def encontrar_linha_cabecalho(caminho_arquivo):
 
 
 def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
-    """Converte um relatório SiTef para as colunas da tabela PJEU."""
+    """Valida e converte um relatório SiTef para as colunas da tabela PJEU."""
     print(f"\n=== Processando: {os.path.basename(arquivo_origem)} ===")
 
     linha_cabecalho = encontrar_linha_cabecalho(arquivo_origem)
