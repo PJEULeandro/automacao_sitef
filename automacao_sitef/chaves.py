@@ -1,3 +1,6 @@
+#=================================================================================
+#CHAVES PARA IDENTIFICAR UNICAMENTE UMA TRANSACAO, PARA USO EM DICIONARIOS E SETS
+#=================================================================================
 CHAVE_TRANSACAO = (
     "DATAHORAMOV",
     "CODIGOLOJA",
@@ -6,9 +9,3 @@ CHAVE_TRANSACAO = (
     "NSU",
 )
 
-COLUNAS_TEXTO_CHAVE = (
-    "CODIGOLOJA",
-    "REDE",
-    "PDV",
-    "NSU",
-)
