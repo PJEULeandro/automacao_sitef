@@ -7,10 +7,14 @@ from dotenv import load_dotenv
 
 from .chaves import CHAVE_TRANSACAO
 
-
+#====================================================================
+#PASTA DO PROJETO, PARA CARREGAR O .ENV E CONFIGURAR O CLIENTE ORACLE
+#====================================================================
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
 load_dotenv(PASTA_PROJETO / ".env")
-
+#=============================================================================
+#COLUNAS DA TABELA PJEU_SITEF_MOV_BAIXADO, NA ORDEM EM QUE DEVEM SER INSERIDAS
+#=============================================================================
 COLUNAS_TABELA_PJEU = (
     "DATAHORAMOV",
     "CODIGOLOJA",
@@ -44,7 +48,9 @@ COLUNAS_TABELA_PJEU = (
 )
 CHAVE_UNICA_PJEU = CHAVE_TRANSACAO
 
-
+#===========================================================================
+#CONECTA AO BANCO DE TESTE, USANDO VARIÁVEIS DE AMBIENTE DEFINIDAS NO .ENV (FUTURAMENTE BANCO PRODUÇÃO SERÁ USADO)
+#===========================================================================
 def conectar_banco_teste() -> oracledb.Connection:
     """Abre e retorna uma conexão com o banco Oracle de teste."""
     variaveis = {
@@ -77,7 +83,9 @@ def conectar_banco_teste() -> oracledb.Connection:
 
     return oracledb.connect(**configuracao)
 
-
+#========================================================================================
+#INSERE NOVAS TRANSACOES NA TABELA PJEU_SITEF_MOV_BAIXADO, SEM DUPLICAR CHAVES EXISTENTES
+#========================================================================================
 def inserir_transacoes_pjeu(
     linhas: Sequence[Sequence[object]],
 ) -> int:
@@ -150,7 +158,9 @@ def inserir_transacoes_pjeu(
 
     return inseridas
 
-
+#=================================================================================
+#TESTA A CONEXÃO COM O BANCO DE TESTE, EXECUTANDO UM SELECT SEM RETORNAR REGISTROS
+#=================================================================================
 def testar_conexao() -> None:
     """Executa o SELECT solicitado sem buscar nem exibir registros."""
     conexao = conectar_banco_teste()
