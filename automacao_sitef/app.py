@@ -26,6 +26,8 @@ URL_SITEF = os.getenv(
     "URL_SITEF", "https://sitefexpress1.softwareexpress.com.br/sitefweb"
 ).strip()
 CAMINHO_CHROME = os.getenv("CAMINHO_CHROME", "").strip()
+
+
 CAMINHO_PERFIL = Path(
     os.getenv("CAMINHO_PERFIL")
     or os.path.join(
@@ -62,7 +64,9 @@ SELETOR_XLSX = (
     "img[alt*='excel' i], img[src*='excel' i]"
 )
 
-
+#===========================================================================
+#PROCURA UM ELEMENTO VISIVEL E HABILITADO, MESMO QUE ESTEJA DENTRO DE IFRAME
+#===========================================================================
 def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30) -> Locator:
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
@@ -78,7 +82,9 @@ def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30
         f"após {timeout} segundos (seletor: {seletor})."
     )
 
-
+#===========================================================================
+#PROCURA OS CAMPOS DE USUARIO E SENHA, MESMO QUE ESTEJA DENTRO DE IFRAME
+#===========================================================================
 def localizar_campos_login(page: Page, timeout: int = 30) -> tuple[Locator, Locator]:
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
@@ -103,7 +109,9 @@ def localizar_campos_login(page: Page, timeout: int = 30) -> tuple[Locator, Loca
         "Não encontrei campos de usuário e senha na página nem nos iframes."
     )
 
-
+#===========================================================================
+#VERIFICA SE A SESSÃO JÁ ESTÁ AUTENTICADA, CASO CONTRÁRIO FAZ O LOGIN
+#===========================================================================
 def autenticar(page: Page, usuario_env: str) -> None:
     try:
         aguardar_locator(page, 'img[alt="grafico"]', "menu principal", timeout=3)
@@ -127,7 +135,9 @@ def autenticar(page: Page, usuario_env: str) -> None:
     aguardar_locator(page, 'img[alt="grafico"]', "menu principal após o login")
     print("Login concluído.")
 
-
+#===============================================================================================================
+#TENTA LER O TEXTO QUE INDICA QUANTOS DIAS FALTAM PARA A SENHA EXPIRAR, E ENVIA UM AVISO SE FALTAREM POUCOS DIAS
+#===============================================================================================================
 def ler_dias_para_expirar(
     page: Page, timeout: int = 10
 ) -> Optional[int]:
@@ -168,7 +178,9 @@ def ler_dias_para_expirar(
     )
     return None
 
-
+#===========================================================================
+#ABRE A PAGINA DE DOWNLOADS, FECHANDO O DIALOGO NPS SE NECESSARIO
+#===========================================================================
 def abrir_pagina_downloads(page: Page) -> Locator:
     fechar_dialogo_nps(page)
     icone_download = aguardar_locator(page, 'img[alt="download"]', "ícone Downloads")
@@ -180,7 +192,9 @@ def abrir_pagina_downloads(page: Page) -> Locator:
         page, SELETOR_BOTAO_DOWNLOAD, "botão de download da primeira linha"
     )
 
-
+#====================================================================================================================================================
+#FECHA O DIALOGO NPS, SE ESTIVER ABERTO, PROCURANDO UM BOTAO DE FECHAR OU CANCELAR (NPS É UM DIALOGO DE PESQUISA DE SATISFAÇÃO QUE BLOQUEIA A PAGINA)
+#====================================================================================================================================================
 def fechar_dialogo_nps(page: Page) -> None:
     rotulos_dispensa = (
         "fechar",
@@ -262,7 +276,9 @@ def fechar_dialogo_nps(page: Page) -> None:
         print("Diálogo NPS do SiTef fechado.")
         return
 
-
+#==================================================================================
+#GERA O RELATORIO DE ONTEM, SELECIONANDO O PERIODO E CLICANDO PARA GERAR O ARQUIVO
+#==================================================================================
 def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
     fechar_dialogo_nps(page)
     aguardar_locator(page, 'img[alt="grafico"]', "menu Transações").hover()
@@ -314,7 +330,9 @@ def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
     aguardar_locator(page, SELETOR_XLSX, "opção de exportação XLSX").click()
     print("Geração do arquivo XLSX solicitada.")
 
-
+#====================================================================================================
+#ESTA FUNÇÃO PROCURA UM NOME DE ARQUIVO DISPONÍVEL NA PASTA, ADICIONANDO (1), (2), ETC. SE NECESSÁRIO
+#====================================================================================================
 def caminho_disponivel(pasta: Path, nome: str) -> Path:
     candidato = pasta / nome
     contador = 1
@@ -323,7 +341,9 @@ def caminho_disponivel(pasta: Path, nome: str) -> Path:
         contador += 1
     return candidato
 
-
+#=========================================================================================================================
+#BAIXA O ARQUIVO DE DETALHES E MOVE PARA A PASTA DE DESTINO, E REGISTRA O CAMINHO NO MANIFESTO DE DOWNLOADS SE CONFIGURADO
+#=========================================================================================================================
 def baixar_e_mover(page: Page, usuario_env: str) -> Path:
     botao_baixar = abrir_pagina_downloads(page)
     with page.expect_download(timeout=180_000) as evento_download:
@@ -359,9 +379,9 @@ def baixar_e_mover(page: Page, usuario_env: str) -> Path:
     print(f"Arquivo de {usuario_env} movido para: {arquivo_destino}")
     return arquivo_destino
 
-
-
-
+#====================================================================================================================
+#ABRE O NAVEGADOR, AUTENTICA, GERA O RELATORIO DE ONTEM SE NECESSARIO, BAIXA O ARQUIVO E MOVE PARA A PASTA DE DESTINO
+#====================================================================================================================
 def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None:
     sufixo = "_acm" if usuario_env == "USU_ACM" else "_pjeu"
     perfil = CAMINHO_PERFIL.with_name(CAMINHO_PERFIL.name + sufixo)
@@ -414,7 +434,9 @@ def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None
     finally:
         contexto.close()
 
-
+#=============================================================================================================================================
+#PERMITE ESCOLHER O MODO DE EXECUÇÃO, POR ARGUMENTO OU INTERATIVAMENTE NA LINHA DE COMANDO, SE RODADO DIRETAMENTE (SEM USAR .BAT NO AGENDADOR)
+#=============================================================================================================================================
 def escolher_modo() -> str:
     parser = argparse.ArgumentParser(description="Automação de downloads do portal SiTef.")
     parser.add_argument(
@@ -435,7 +457,9 @@ def escolher_modo() -> str:
         raise ValueError("Opção inválida. Execute novamente e escolha 1 ou 2.")
     return modo
 
-
+#================================================================================================================
+#VALIDA URL_SITEF E INICIA O PROCESSAMENTO DE CADA CONTA CONFIGURADA, ENVIANDO MENSAGENS DE STATUS PELO TELEGRAM
+#================================================================================================================
 def main() -> None:
     if not URL_SITEF:
         raise ValueError("Configure URL_SITEF no arquivo .env.")
