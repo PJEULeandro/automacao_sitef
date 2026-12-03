@@ -15,6 +15,7 @@ load_dotenv(PASTA_PROJETO / ".env")
 
 
 def enviar_mensagem(mensagem: str) -> int:
+    """Envia uma mensagem ao Telegram e retorna 0 em sucesso ou configuração desativada."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -68,6 +69,7 @@ def enviar_mensagem(mensagem: str) -> int:
 
 
 def enviar_notificacao(status: str) -> int:
+    """Converte o status final em uma mensagem padrão e envia pelo Telegram."""
     mensagens = {
         "success": "✅ Automação SiTef concluída com sucesso.",
         "failure": "❌ A automação SiTef falhou. Consulte o log local.",
@@ -78,6 +80,7 @@ def enviar_notificacao(status: str) -> int:
 
 
 def main() -> int:
+    """Lê o status informado na linha de comando e envia a notificação correspondente."""
     parser = argparse.ArgumentParser(description="Envia o status da automação SiTef.")
     parser.add_argument("status", choices=("success", "failure"))
     argumentos = parser.parse_args()
