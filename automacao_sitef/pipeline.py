@@ -30,60 +30,151 @@ load_dotenv(PASTA_PROJETO / ".env")
 
 CONTAS = ("PJEU", "ACM")
 
-
 def formatar_relatorio_execucao(resumo: dict) -> str:
-    """Monta a mensagem final com o resultado, os arquivos, a carga e a duração."""
+    """Monta o relatório final sem exibir os nomes dos arquivos."""
     inicio = resumo["inicio"]
     fim = resumo["fim"]
     duracao = int((fim - inicio).total_seconds())
-    icone = "✅" if resumo["status"] == "SUCESSO" else "❌"
+
+    sucesso = resumo["status"] == "SUCESSO"
+    icone = "✅" if sucesso else "❌"
+    titulo = "SUCESSO" if sucesso else "FALHA"
     modo = (
-        "Gerar relatório do dia anterior"
+        "gerar relatório do dia anterior"
         if resumo["modo"] == "1"
-        else "Baixar relatório disponível"
+        else "baixar relatório disponível"
     )
 
-    linhas = [
-        f"{icone} RELATÓRIO DA AUTOMAÇÃO SITeF",
-        f"Status: {resumo['status']}",
-        f"Modo: {modo}",
-        f"Período solicitado: {resumo['periodo']}",
-        f"Início: {inicio:%d/%m/%Y %H:%M:%S}",
-        f"Término: {fim:%d/%m/%Y %H:%M:%S}",
-        f"Duração: {duracao // 60} min {duracao % 60} s",
+    contexto = [
+        f"{icone} AUTOMAÇÃO SITeF — {titulo}",
         "",
+        f"Modo: {modo}",
     ]
+    if resumo["modo"] == "1":
+        contexto.append(f"Período: {resumo['periodo']}")
+
+    contexto.extend(
+        [
+            (
+                f"Execução: {inicio:%d/%m/%Y %H:%M:%S} → "
+                f"{fim:%H:%M:%S} "
+                f"({duracao // 60} min {duracao % 60} s)"
+            ),
+        ]
+    )
+
+    blocos = ["\n".join(contexto)]
+    total_confirmado = []
 
     for conta in CONTAS:
-        arquivo = resumo["arquivos"].get(conta)
-        estado = resumo["downloads"].get(conta, "Não concluído")
-        detalhe = f" — {arquivo}" if arquivo else ""
-        linhas.append(f"{conta}: {estado}{detalhe}")
+        estado_download = resumo["downloads"].get(conta, "Não concluído")
+        if estado_download == "Baixado e arquivado":
+            download = "✅ concluído"
+        else:
+            download = f"❌ {estado_download.lower()}"
 
-    linhas.extend(["", "Cargas no Oracle de produção:"])
-    for conta in CONTAS:
         carga = resumo["cargas"][conta]
-        linhas.append(f"{conta} — status: {carga['status']}")
-        linhas.append(f"{conta} — linhas processadas: {carga['linhas']}")
+        bloco = [
+            conta,
+            f"  Download: {download}",
+        ]
+
         if carga["inseridas"] is not None:
-            linhas.append(
-                f"{conta} — transações inseridas: {carga['inseridas']}"
+            bloco.append(
+                "  Carga: "
+                f"{_milhar(carga['inseridas'])} inseridas · "
+                f"{_milhar(carga['ignoradas'])} já existiam · "
+                f"{_milhar(carga['linhas'])} linhas"
             )
-            linhas.append(f"{conta} — já existentes: {carga['ignoradas']}")
-    if resumo["erro"]:
-        linhas.extend(
-            [
-                "",
-                f"Etapa da falha: {resumo['etapa']}",
-                f"Detalhe: {resumo['erro']}",
-            ]
+            total_confirmado.append(carga)
+        elif carga["status"] != "Não iniciada":
+            bloco.append("  Carga: ❌ não concluída")
+
+        blocos.append("\n".join(bloco))
+
+    if total_confirmado:
+        total_inseridas = sum(
+            carga["inseridas"] for carga in total_confirmado
         )
-    if resumo["pasta_temporaria"]:
-        linhas.append(
-            f"Pasta temporária restante: {resumo['pasta_temporaria']}"
+        total_linhas = sum(
+            carga["linhas"] for carga in total_confirmado
+        )
+        blocos.append(
+            f"Total confirmado: {_milhar(total_inseridas)} inseridas "
+            f"em {_milhar(total_linhas)} linhas."
         )
 
-    return "\n".join(linhas)
+    if resumo["erro"]:
+        blocos.append(
+            f"⚠️ Onde parou: {resumo['etapa']}\n"
+            f"📄 Detalhe: {resumo['erro']}"
+        )
+
+    if resumo["pasta_temporaria"]:
+        blocos.append(
+            f"📁 Entradas preservadas em: {resumo['pasta_temporaria']}"
+        )
+
+    return "\n\n".join(blocos)
+
+
+def _milhar(numero: int) -> str:
+    """Formata números inteiros com ponto como separador de milhar."""
+    return f"{numero:,}".replace(",", ".")
+
+# def formatar_relatorio_execucao(resumo: dict) -> str:
+#     """Monta a mensagem final com o resultado, os arquivos, a carga e a duração."""
+#     inicio = resumo["inicio"]
+#     fim = resumo["fim"]
+#     duracao = int((fim - inicio).total_seconds())
+#     icone = "✅" if resumo["status"] == "SUCESSO" else "❌"
+#     modo = (
+#         "Gerar relatório do dia anterior"
+#         if resumo["modo"] == "1"
+#         else "Baixar relatório disponível"
+#     )
+
+#     linhas = [
+#         f"{icone} RELATÓRIO DA AUTOMAÇÃO SITeF",
+#         f"Status: {resumo['status']}",
+#         f"Modo: {modo}",
+#         f"Período solicitado: {resumo['periodo']}",
+#         f"Início: {inicio:%d/%m/%Y %H:%M:%S}",
+#         f"Término: {fim:%d/%m/%Y %H:%M:%S}",
+#         f"Duração: {duracao // 60} min {duracao % 60} s",
+#         "",
+#     ]
+
+#     for conta in CONTAS:
+#         arquivo = resumo["arquivos"].get(conta)
+#         estado = resumo["downloads"].get(conta, "Não concluído")
+#         detalhe = f" — {arquivo}" if arquivo else ""
+#         linhas.append(f"{conta}: {estado}{detalhe}")
+
+#     linhas.extend(["", "Cargas no Oracle de produção:"])
+#     for conta in CONTAS:
+#         carga = resumo["cargas"][conta]
+#         linhas.append(f"{conta} — status: {carga['status']}")
+#         linhas.append(f"{conta} — linhas processadas: {carga['linhas']}")
+#         if carga["inseridas"] is not None:
+#             linhas.append(
+#                 f"{conta} — transações inseridas: {carga['inseridas']}"
+#             )
+#             linhas.append(f"{conta} — já existentes: {carga['ignoradas']}")
+#     if resumo["erro"]:
+#         linhas.extend(
+#             [
+#                 "",
+#                 f"Etapa da falha: {resumo['etapa']}",
+#                 f"Detalhe: {resumo['erro']}",
+#             ]
+#         )
+#     if resumo["pasta_temporaria"]:
+#         linhas.append(
+#             f"Pasta temporária restante: {resumo['pasta_temporaria']}"
+#         )
+
+#     return "\n".join(linhas)
 
 
 def resumir_erro(erro: str) -> str:
@@ -92,7 +183,7 @@ def resumir_erro(erro: str) -> str:
         "PASS_PJEU",
         "PASS_ACM",
         "PASS",
-        "ORACLE_T_PASSWORD",
+        #"ORACLE_T_PASSWORD",
         "ORACLE_PROD_PASSWORD",
         "TELEGRAM_BOT_TOKEN",
     ):
