@@ -6,7 +6,7 @@ if not exist ".venv\Scripts\python.exe" (
   if errorlevel 1 goto erro
 )
 
-".venv\Scripts\python.exe" -c "import playwright, dotenv" >nul 2>nul
+".venv\Scripts\python.exe" -c "import playwright, dotenv, numpy, pandas, openpyxl, oracledb, filelock" >nul 2>nul
 if errorlevel 1 (
   ".venv\Scripts\python.exe" -m pip install -r requirements.txt
   if errorlevel 1 goto erro
@@ -15,11 +15,9 @@ if errorlevel 1 (
 ".venv\Scripts\python.exe" -m playwright install chromium
 if errorlevel 1 goto erro
 
-".venv\Scripts\python.exe" "%~dp0app.py" 1
-if errorlevel 1 pause
-exit /b
+".venv\Scripts\python.exe" -m automacao_sitef.pipeline 1
+exit /b %ERRORLEVEL%
 
 :erro
 echo Falha ao preparar o ambiente Playwright.
-pause
 exit /b 1
