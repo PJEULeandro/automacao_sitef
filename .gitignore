@@ -5,3 +5,12 @@ build/
 dist/
 *.spec
 __pycache__/
+.sitef_pipeline.lock
+.sitef_output_*/
+.sitef_run_*/
+.sitef_pending_*.xlsx
+.sitef_pending_*/
+.sitef_recovery_*/
+
+/sitef-xls-to-oracle
+/tests
