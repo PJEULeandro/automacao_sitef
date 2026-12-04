@@ -48,16 +48,20 @@ COLUNAS_TABELA_PJEU = (
     "DATAINSERCAO",
 )
 CHAVE_UNICA_PJEU = CHAVE_TRANSACAO
+DESTINOS = {
+    "PJEU": "PJEU_SITEF_MOV_BAIXADO",
+    "ACM": "PJEU_SITEF_MOV_BAIXADO@ACM",
+}
 
 #===========================================================================
-#CONECTA AO BANCO DE TESTE, USANDO VARIÁVEIS DE AMBIENTE DEFINIDAS NO .ENV (FUTURAMENTE BANCO PRODUÇÃO SERÁ USADO)
+#CONECTA AO BANCO DE PRODUÇÃO, USANDO VARIÁVEIS DO .ENV
 #===========================================================================
-def conectar_banco_teste() -> oracledb.Connection:
-    """Abre e retorna uma conexão com o banco Oracle de teste."""
+def conectar_banco_producao() -> oracledb.Connection:
+    """Abre e retorna uma conexão com o banco Oracle de produção."""
     variaveis = {
-        "ORACLE_T_USER": os.getenv("ORACLE_T_USER", "").strip(),
-        "ORACLE_T_PASSWORD": os.getenv("ORACLE_T_PASSWORD", ""),
-        "ORACLE_T_DSN": os.getenv("ORACLE_T_DSN", "").strip(),
+        "ORACLE_PROD_USER": os.getenv("ORACLE_PROD_USER", "").strip(),
+        "ORACLE_PROD_PASSWORD": os.getenv("ORACLE_PROD_PASSWORD", ""),
+        "ORACLE_PROD_DSN": os.getenv("ORACLE_PROD_DSN", "").strip(),
     }
     ausentes = [nome for nome, valor in variaveis.items() if not valor]
     if ausentes:
@@ -67,9 +71,9 @@ def conectar_banco_teste() -> oracledb.Connection:
         )
 
     configuracao = {
-        "user": variaveis["ORACLE_T_USER"],
-        "password": variaveis["ORACLE_T_PASSWORD"],
-        "dsn": variaveis["ORACLE_T_DSN"],
+        "user": variaveis["ORACLE_PROD_USER"],
+        "password": variaveis["ORACLE_PROD_PASSWORD"],
+        "dsn": variaveis["ORACLE_PROD_DSN"],
     }
 
     caminho_cliente = os.getenv("ORACLE_CLIENT_PATH", "").strip()
@@ -84,13 +88,13 @@ def conectar_banco_teste() -> oracledb.Connection:
 
     return oracledb.connect(**configuracao)
 
-#========================================================================================
-#INSERE NOVAS TRANSACOES NA TABELA PJEU_SITEF_MOV_BAIXADO, SEM DUPLICAR CHAVES EXISTENTES
-#========================================================================================
-def inserir_transacoes_pjeu(
+def inserir_transacoes(
     linhas: Sequence[Sequence[object]],
+    conta: str,
 ) -> int:
-    """Insere apenas transações novas, sem duplicar a chave do movimento."""
+    """Insere transações novas no destino da conta, sem duplicar a chave."""
+    if conta not in DESTINOS:
+        raise ValueError(f"Conta sem destino Oracle configurado: {conta}")
     if not linhas:
         return 0
 
@@ -125,8 +129,9 @@ def inserir_transacoes_pjeu(
     valores_origem = ", ".join(
         f"origem.{coluna}" for coluna in COLUNAS_TABELA_PJEU
     )
+    destino = DESTINOS[conta]
     comando = f"""
-        MERGE INTO PJEU_SITEF_MOV_BAIXADO destino
+        MERGE INTO {destino} destino
         USING (SELECT {colunas_origem} FROM dual) origem
         ON ({condicao_chave})
         WHEN NOT MATCHED THEN
@@ -134,7 +139,7 @@ def inserir_transacoes_pjeu(
             VALUES ({valores_origem})
     """
 
-    conexao = conectar_banco_teste()
+    conexao = conectar_banco_producao()
     transacao_confirmada = False
     inseridas = 0
     try:
@@ -145,8 +150,8 @@ def inserir_transacoes_pjeu(
 
             if not 0 <= inseridas <= len(linhas):
                 raise RuntimeError(
-        f"Contagem inválida retornada pelo Oracle: {inseridas}."
-    )
+                    f"Contagem inválida retornada pelo Oracle: {inseridas}."
+                )
         finally:
             cursor.close()
         conexao.commit()
@@ -160,12 +165,20 @@ def inserir_transacoes_pjeu(
 
     return inseridas
 
+
+def inserir_transacoes_pjeu(
+    linhas: Sequence[Sequence[object]],
+) -> int:
+    """Mantém compatibilidade com chamadas existentes para a carga PJEU."""
+    return inserir_transacoes(linhas, "PJEU")
+
+
 #=================================================================================
-#TESTA A CONEXÃO COM O BANCO DE TESTE, EXECUTANDO UM SELECT SEM RETORNAR REGISTROS
+#TESTA A CONEXÃO COM O BANCO DE PRODUÇÃO, EXECUTANDO UM SELECT SEM RETORNAR REGISTROS
 #=================================================================================
 def testar_conexao() -> None:
     """Executa o SELECT solicitado sem buscar nem exibir registros."""
-    conexao = conectar_banco_teste()
+    conexao = conectar_banco_producao()
     try:
         cursor = conexao.cursor()
         try:
