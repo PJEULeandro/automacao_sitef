@@ -5,6 +5,7 @@ from typing import Sequence
 import oracledb
 from dotenv import load_dotenv
 
+
 from .chaves import CHAVE_TRANSACAO
 
 #====================================================================
@@ -139,12 +140,13 @@ def inserir_transacoes_pjeu(
     try:
         cursor = conexao.cursor()
         try:
-            cursor.executemany(
-                comando,
-                linhas,
-                arraydmlrowcounts=True,
-            )
-            inseridas = sum(cursor.getarraydmlrowcounts())
+            cursor.executemany(comando, linhas)
+            inseridas = cursor.rowcount
+
+            if not 0 <= inseridas <= len(linhas):
+                raise RuntimeError(
+        f"Contagem inválida retornada pelo Oracle: {inseridas}."
+    )
         finally:
             cursor.close()
         conexao.commit()
