@@ -19,7 +19,7 @@ import pandas as pd
 from .conector import (
     CHAVE_UNICA_PJEU,
     COLUNAS_TABELA_PJEU,
-    inserir_transacoes_pjeu,
+    inserir_transacoes,
 )
 from .transformacao import transformar_arquivo
 from .telegram_notifier import enviar_mensagem
@@ -60,16 +60,16 @@ def formatar_relatorio_execucao(resumo: dict) -> str:
         detalhe = f" — {arquivo}" if arquivo else ""
         linhas.append(f"{conta}: {estado}{detalhe}")
 
-    linhas.extend(
-        [
-            "",
-            f"PJEU — linhas processadas: {resumo['linhas']}",
-            f"Oracle de teste: {resumo['oracle_status']}",
-        ]
-    )
-    if resumo["inseridas"] is not None:
-        linhas.append(f"Transações inseridas: {resumo['inseridas']}")
-        linhas.append(f"Já existentes ignoradas: {resumo['ignoradas']}")
+    linhas.extend(["", "Cargas no Oracle de produção:"])
+    for conta in CONTAS:
+        carga = resumo["cargas"][conta]
+        linhas.append(f"{conta} — status: {carga['status']}")
+        linhas.append(f"{conta} — linhas processadas: {carga['linhas']}")
+        if carga["inseridas"] is not None:
+            linhas.append(
+                f"{conta} — transações inseridas: {carga['inseridas']}"
+            )
+            linhas.append(f"{conta} — já existentes: {carga['ignoradas']}")
     if resumo["erro"]:
         linhas.extend(
             [
@@ -93,6 +93,7 @@ def resumir_erro(erro: str) -> str:
         "PASS_ACM",
         "PASS",
         "ORACLE_T_PASSWORD",
+        "ORACLE_PROD_PASSWORD",
         "TELEGRAM_BOT_TOKEN",
     ):
         segredo = os.getenv(variavel, "")
@@ -139,15 +140,15 @@ def bloquear_execucao() -> Generator[None, None, None]:
         lock.release()
 
 def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
-    """Valida e converte o relatório PJEU em tuplas na ordem das colunas Oracle."""
+    """Valida e converte um relatório SiTef para a estrutura Oracle compartilhada."""
     colunas_transformadas = tuple(
         "TERMINALLOGICA" if coluna == "TERMINALLOGICO" else coluna
         for coluna in COLUNAS_TABELA_PJEU
     )
     if tuple(df.columns) != colunas_transformadas:
         raise RuntimeError(
-            "As colunas transformadas não correspondem à tabela "
-            "PJEU_SITEF_MOV_BAIXADO."
+            "As colunas transformadas não correspondem à estrutura Oracle "
+            "esperada para os relatórios PJEU e ACM."
         )
 
     linhas = []
@@ -306,7 +307,7 @@ def marcar_relatorios_processados(arquivos: dict[str, Path]) -> None:
 
 
 def executar_pipeline(modo: str, resumo: dict) -> int:
-    """Baixa PJEU e ACM, carrega apenas PJEU no Oracle e limpa cópias temporárias."""
+    """Baixa e carrega os relatórios PJEU e ACM e limpa cópias temporárias."""
     pasta_entrada = None
     concluido = False
 
@@ -375,39 +376,47 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                 resumo["arquivos"][conta] = arquivo.name
                 resumo["downloads"][conta] = "Baixado e arquivado"
 
-            arquivos_pjeu = list(
-                (pasta_entrada / "PJEU").glob("*TRANSACOES_DETALHES*.xlsx")
-            )
-            if len(arquivos_pjeu) != 1:
-                raise RuntimeError(
-                    "Era esperado exatamente um relatório PJEU para processar."
+            for conta in CONTAS:
+                carga = resumo["cargas"][conta]
+                arquivos_conta = list(
+                    (pasta_entrada / conta).glob(
+                        "*TRANSACOES_DETALHES*.xlsx"
+                    )
+                )
+                if len(arquivos_conta) != 1:
+                    raise RuntimeError(
+                        f"Era esperado exatamente um relatório {conta} "
+                        "para processar."
+                    )
+
+                resumo["etapa"] = f"Transformação do relatório {conta}"
+                carga["status"] = "Transformando relatório"
+                relatorio = transformar_arquivo(str(arquivos_conta[0]))
+                linhas = linhas_para_oracle(relatorio)
+                carga["linhas"] = len(linhas)
+
+                resumo["etapa"] = (
+                    f"Gravação do relatório {conta} no Oracle de produção"
+                )
+                carga["status"] = "Enviando para o Oracle"
+                inseridas = inserir_transacoes(linhas, conta)
+                ignoradas = len(linhas) - inseridas
+                carga["inseridas"] = inseridas
+                carga["ignoradas"] = ignoradas
+                carga["status"] = (
+                    "Commit confirmado"
+                    if linhas
+                    else "Sem linhas para enviar"
+                )
+                print(
+                    f"{conta}: {inseridas} transações inseridas e "
+                    f"{ignoradas} já existentes no Oracle de produção."
                 )
 
-            resumo["etapa"] = "Transformação do relatório PJEU"
-            relatorio_pjeu = transformar_arquivo(str(arquivos_pjeu[0]))
-            linhas = linhas_para_oracle(relatorio_pjeu)
-            resumo["linhas"] = len(linhas)
-
-            resumo["etapa"] = "Gravação no Oracle de teste"
-            inseridas = inserir_transacoes_pjeu(linhas)
-            ignoradas = len(linhas) - inseridas
-            resumo["inseridas"] = inseridas
-            resumo["ignoradas"] = ignoradas
-            resumo["oracle_status"] = (
-                "Commit confirmado"
-                if linhas
-                else "Sem linhas para enviar ao banco"
-            )
-            print(
-                f"{inseridas} transações inseridas e {ignoradas} já "
-                "existentes ignoradas no Oracle de teste."
-            )
-
-            # Temporariamente, os relatórios permanecem com extensão .xlsx.
-            # A chamada abaixo pode ser reativada para marcá-los como processados.
+            resumo["etapa"] = "Marcação dos relatórios processados"
             marcar_relatorios_processados(arquivos_arquivados)
             concluido = True
-            print("A carga PJEU no Oracle de teste foi concluída.")
+            print("As cargas PJEU e ACM no Oracle de produção foram concluídas.")
             return 0
     finally:
         if concluido:
@@ -455,10 +464,15 @@ def main() -> int:
         "status": "FALHA",
         "downloads": {conta: "Não concluído" for conta in CONTAS},
         "arquivos": {},
-        "linhas": 0,
-        "inseridas": None,
-        "ignoradas": None,
-        "oracle_status": "Carga não iniciada",
+        "cargas": {
+            conta: {
+                "status": "Não iniciada",
+                "linhas": 0,
+                "inseridas": None,
+                "ignoradas": None,
+            }
+            for conta in CONTAS
+        },
         "erro": None,
         "pasta_temporaria": None,
     }
