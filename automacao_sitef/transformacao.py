@@ -1,4 +1,4 @@
-from datetime import datetime
+#from datetime import datetime
 import os
 import unicodedata
 
@@ -109,6 +109,6 @@ def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
     df_destino["DESCRICAOLOJA"] = df_origem["descricao loja"]
     df_destino["CODCLIENTE"] = None
     df_destino["TERMINALLOGICA"] = None
-    df_destino["DATAINSERCAO"] = datetime.now()
+    #df_destino["DATAINSERCAO"] = datetime.now()
 
     return df_destino
