@@ -33,7 +33,7 @@ def encontrar_linha_cabecalho(caminho_arquivo):
 
 
 def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
-    """Valida e converte um relatório SiTef para as colunas da tabela PJEU."""
+    """Valida e converte um relatório SiTef para a estrutura Oracle compartilhada."""
     print(f"\n=== Processando: {os.path.basename(arquivo_origem)} ===")
 
     linha_cabecalho = encontrar_linha_cabecalho(arquivo_origem)
