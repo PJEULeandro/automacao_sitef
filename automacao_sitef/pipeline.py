@@ -405,7 +405,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
 
             # Temporariamente, os relatórios permanecem com extensão .xlsx.
             # A chamada abaixo pode ser reativada para marcá-los como processados.
-            # marcar_relatorios_processados(arquivos_arquivados)
+            marcar_relatorios_processados(arquivos_arquivados)
             concluido = True
             print("A carga PJEU no Oracle de teste foi concluída.")
             return 0
