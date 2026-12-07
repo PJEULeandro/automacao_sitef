@@ -40,6 +40,9 @@ CAMINHO_PERFIL = Path(
 DIRETORIO_DOWNLOADS = Path(
     os.getenv("DIRETORIO_DOWNLOADS") or os.path.join(os.path.expanduser("~"), "Downloads")
 )
+# DIRETORIO_DOWNLOADS = Path(
+#     os.getenv("DIRETORIO_DOWNLOADS") or r"\\10.1.10.100\arquivos\registrossitef"
+# )
 PASTA_DESTINO = Path(
     os.getenv("PASTA_DESTINO") or r"\\10.1.10.100\arquivos\registrossitef"
 )
@@ -86,7 +89,7 @@ def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30
 #===========================================================================
 #PROCURA OS CAMPOS DE USUARIO E SENHA, MESMO QUE ESTEJA DENTRO DE IFRAME
 #===========================================================================
-def localizar_campos_login(page: Page, timeout: int = 30) -> tuple[Locator, Locator]:
+def localizar_campos_login(page: Page, timeout: int = 45) -> tuple[Locator, Locator]:
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
         for frame in page.frames:
@@ -373,6 +376,7 @@ def baixar_e_mover(page: Page, usuario_env: str) -> Path:
 
     arquivo_destino = caminho_disponivel(PASTA_DESTINO, arquivo_local.name)
     shutil.move(str(arquivo_local), str(arquivo_destino))
+    # arquivo_destino = arquivo_local
     manifesto_downloads = os.getenv("SITEF_MANIFEST_DOWNLOADS")
     if manifesto_downloads:
         with Path(manifesto_downloads).open("a", encoding="utf-8") as arquivo_manifesto:
