@@ -12,6 +12,7 @@ from typing import Optional
 from dotenv import load_dotenv
 from .telegram_notifier import enviar_mensagem
 from playwright.sync_api import (
+    Error as PlaywrightError,
     Locator,
     Page,
     TimeoutError as PlaywrightTimeoutError,
@@ -46,6 +47,9 @@ DIRETORIO_DOWNLOADS = Path(
 PASTA_DESTINO = Path(
     os.getenv("PASTA_DESTINO") or r"\\10.1.10.100\arquivos\registrossitef"
 )
+TENTATIVAS_NAVEGACAO = 3
+TENTATIVAS_LOCALIZAR_LOGIN = 2
+ESPERA_RETRY_MS = 2_000
 
 CONTAS = ("USU_PJEU", "USU_ACM")
 ROTULOS_CONTA = {"USU_PJEU": "PJEU", "USU_ACM": "ACM"}
@@ -113,16 +117,37 @@ def localizar_campos_login(page: Page, timeout: int = 45) -> tuple[Locator, Loca
         "Não encontrei campos de usuário e senha na página nem nos iframes."
     )
 
+
+def navegar_para_sitef(page: Page) -> None:
+    for tentativa in range(1, TENTATIVAS_NAVEGACAO + 1):
+        try:
+            page.goto(URL_SITEF, wait_until="domcontentloaded", timeout=60_000)
+            return
+        except PlaywrightError:
+            if tentativa == TENTATIVAS_NAVEGACAO:
+                raise
+            print(
+                f"Falha ao abrir o portal; nova tentativa "
+                f"{tentativa + 1}/{TENTATIVAS_NAVEGACAO}."
+            )
+            page.wait_for_timeout(ESPERA_RETRY_MS * tentativa)
+
+
+def menu_principal_visivel(page: Page, timeout: int = 3) -> bool:
+    try:
+        aguardar_locator(page, 'img[alt="grafico"]', "menu principal", timeout)
+    except PlaywrightTimeoutError:
+        return False
+    return True
+
+
 #===========================================================================
 #VERIFICA SE A SESSÃO JÁ ESTÁ AUTENTICADA, CASO CONTRÁRIO FAZ O LOGIN
 #===========================================================================
 def autenticar(page: Page, usuario_env: str) -> None:
-    try:
-        aguardar_locator(page, 'img[alt="grafico"]', "menu principal", timeout=3)
+    if menu_principal_visivel(page, timeout=10):
         print("Sessão SiTef já autenticada.")
         return
-    except PlaywrightTimeoutError:
-        pass
 
     sufixo = "ACM" if usuario_env == "USU_ACM" else "PJEU"
     usuario = os.getenv(usuario_env, "").strip()
@@ -132,11 +157,35 @@ def autenticar(page: Page, usuario_env: str) -> None:
             f"Configure {usuario_env} e PASS_{sufixo} (ou PASS) no arquivo .env."
         )
 
-    campo_usuario, campo_senha = localizar_campos_login(page)
+    for tentativa in range(1, TENTATIVAS_LOCALIZAR_LOGIN + 1):
+        try:
+            campo_usuario, campo_senha = localizar_campos_login(page)
+            break
+        except PlaywrightTimeoutError:
+            if menu_principal_visivel(page):
+                print("Sessão SiTef já autenticada.")
+                return
+            if tentativa == TENTATIVAS_LOCALIZAR_LOGIN:
+                raise
+            print(
+                "Campos de login não apareceram; recarregando o portal "
+                "antes de tentar novamente."
+            )
+            page.wait_for_timeout(ESPERA_RETRY_MS)
+            navegar_para_sitef(page)
+            if menu_principal_visivel(page, timeout=10):
+                print("Sessão SiTef já autenticada.")
+                return
+
     campo_usuario.fill(usuario)
     campo_senha.fill(senha)
     campo_senha.press("Enter")
-    aguardar_locator(page, 'img[alt="grafico"]', "menu principal após o login")
+    aguardar_locator(
+        page,
+        'img[alt="grafico"]',
+        "menu principal após o login",
+        timeout=60,
+    )
     print("Login concluído.")
 
 #===============================================================================================================
@@ -409,7 +458,7 @@ def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None
     contexto = playwright.chromium.launch_persistent_context(**opcoes)
     try:
         pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
-        pagina.goto(URL_SITEF, wait_until="domcontentloaded", timeout=60_000)
+        navegar_para_sitef(pagina)
         autenticar(pagina, usuario_env)
 
         dias_para_expirar = ler_dias_para_expirar(pagina)
