@@ -183,7 +183,7 @@ def resumir_erro(erro: str) -> str:
         "PASS_PJEU",
         "PASS_ACM",
         "PASS",
-        #"ORACLE_T_PASSWORD",
+        "ORACLE_T_PASSWORD",
         "ORACLE_PROD_PASSWORD",
         "TELEGRAM_BOT_TOKEN",
     ):
