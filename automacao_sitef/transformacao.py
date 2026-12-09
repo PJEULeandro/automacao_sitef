@@ -1,14 +1,14 @@
-#from datetime import datetime
-import os
-import unicodedata
+# from datetime import datetime  # Import desativado; pandas converte as datas dos relatórios.
+import os  # Exibe o nome da planilha SiTef nos logs de processamento.
+import unicodedata  # Normaliza cabeçalhos do XLSX antes de validar o layout SiTef.
 
-import numpy as np
-import pandas as pd
+import numpy as np  # Trata campos condicionais, como cartão em transações PIX.
+import pandas as pd  # Lê XLSX/CSV SiTef e monta as colunas usadas na carga Oracle.
 
 
 # --- FUNÇÕES DE PROTEÇÃO DE LAYOUT ---
 def normalizar_texto(texto):
-    """Remove acentos e espaços externos e converte texto para minúsculas."""
+    """Uniformiza cabeçalhos do relatório para validar o layout sem diferenças de acento."""
     if not isinstance(texto, str):
         return str(texto)
     texto = unicodedata.normalize("NFKD", texto)
@@ -17,7 +17,7 @@ def normalizar_texto(texto):
 
 
 def encontrar_linha_cabecalho(caminho_arquivo):
-    """Localiza no início do XLSX ou CSV a linha que contém Data e NSU."""
+    """Encontra o cabeçalho SiTef, que pode vir após linhas introdutórias do arquivo."""
     if caminho_arquivo.lower().endswith(".csv"):
         df_temp = pd.read_csv(caminho_arquivo, sep=";", header=None, nrows=25, encoding="latin1")
     else:
@@ -33,7 +33,7 @@ def encontrar_linha_cabecalho(caminho_arquivo):
 
 
 def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
-    """Valida e converte um relatório SiTef para a estrutura Oracle compartilhada."""
+    """Valida o layout e mapeia colunas do XLSX/CSV SiTef para o formato Oracle comum."""
     print(f"\n=== Processando: {os.path.basename(arquivo_origem)} ===")
 
     linha_cabecalho = encontrar_linha_cabecalho(arquivo_origem)
@@ -65,6 +65,7 @@ def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
     # --- TRANSFORMAÇÃO ---
     df_destino = pd.DataFrame()
 
+    # Datas inválidas são removidas para não enviar registros sem chave temporal ao Oracle.
     df_destino["DATAHORAMOV"] = pd.to_datetime(df_origem["data"], dayfirst=True, errors="coerce")
     validos = df_destino["DATAHORAMOV"].notna()
     df_origem = df_origem[validos].copy()
@@ -72,6 +73,7 @@ def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
 
     df_destino["CODIGOLOJA"] = df_origem["codigo loja"]
 
+    # Transações PIX não possuem número de cartão no relatório de origem.
     is_pix = df_origem["tipo produto"].astype(str).str.upper().str.contains("PIX", na=False)
     df_destino["CARTAO"] = np.where(is_pix, None, df_origem["cartao"])
 
@@ -81,6 +83,7 @@ def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
 
     valores_limpos = df_origem["valor"].astype(str).str.strip()
     tem_virgula = valores_limpos.str.contains(",", na=False)
+    # Converte valores no formato brasileiro (1.234,56) para o padrão numérico.
     valores_limpos = np.where(
         tem_virgula,
         valores_limpos.str.replace(".", "", regex=False).str.replace(",", ".", regex=False),
@@ -88,6 +91,7 @@ def transformar_arquivo(arquivo_origem: str) -> pd.DataFrame:
     )
     df_destino["VALOR"] = pd.to_numeric(valores_limpos, errors="coerce")
 
+    # Campos não fornecidos pelo relatório ficam nulos; a trigger Oracle preenche DATAINSERCAO.
     df_destino["VALORSAQUE"] = None
     df_destino["REDE"] = df_origem["rede"]
     df_destino["TIPOPRODUTO"] = df_origem["tipo produto"]

@@ -1,13 +1,13 @@
-import argparse
-import json
-import os
-import sys
-from datetime import datetime
-from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+import argparse  # Permite enviar pelo terminal o status final da automação SiTef.
+import json  # Monta o corpo JSON e interpreta a confirmação da API do Telegram.
+import os  # Lê do .env o token do bot e o chat que recebe os relatórios.
+import sys  # Exibe erros de envio do resumo no fluxo padrão de erro.
+from datetime import datetime  # Acrescenta data e hora às notificações da execução.
+from pathlib import Path  # Localiza o .env com as credenciais do bot do projeto.
+from urllib.error import HTTPError, URLError  # Identifica falhas HTTP ou de rede no Telegram.
+from urllib.request import Request, urlopen  # Envia o resumo da execução à API do Telegram.
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv  # Carrega token e chat ID definidos no .env do projeto.
 
 
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
@@ -15,7 +15,7 @@ load_dotenv(PASTA_PROJETO / ".env")
 
 
 def enviar_mensagem(mensagem: str) -> int:
-    """Envia uma mensagem ao Telegram e retorna 0 em sucesso ou configuração desativada."""
+    """Envia um aviso da automação ao Telegram; retorna código de sucesso ou falha."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
@@ -69,7 +69,7 @@ def enviar_mensagem(mensagem: str) -> int:
 
 
 def enviar_notificacao(status: str) -> int:
-    """Converte o status final em uma mensagem padrão e envia pelo Telegram."""
+    """Converte sucesso/falha do pipeline em uma mensagem padrão do Telegram."""
     mensagens = {
         "success": "✅ Automação SiTef concluída com sucesso.",
         "failure": "❌ A automação SiTef falhou. Consulte o log local.",
@@ -80,7 +80,7 @@ def enviar_notificacao(status: str) -> int:
 
 
 def main() -> int:
-    """Lê o status informado na linha de comando e envia a notificação correspondente."""
+    """Permite enviar manualmente uma notificação de teste pelo terminal."""
     parser = argparse.ArgumentParser(description="Envia o status da automação SiTef.")
     parser.add_argument("status", choices=("success", "failure"))
     argumentos = parser.parse_args()

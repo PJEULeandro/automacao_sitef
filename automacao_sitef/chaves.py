@@ -1,6 +1,5 @@
-#=================================================================================
-#CHAVES PARA IDENTIFICAR UNICAMENTE UMA TRANSACAO, PARA USO EM DICIONARIOS E SETS
-#=================================================================================
+"""Define a chave composta usada para reconhecer transações SiTef já carregadas."""
+
 CHAVE_TRANSACAO = (
     "DATAHORAMOV",
     "CODIGOLOJA",

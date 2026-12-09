@@ -1,23 +1,23 @@
-import argparse
-import os
-import re
-import shutil
-import sys
-import time
-import unicodedata
-from datetime import date, timedelta
-from pathlib import Path
-from typing import Optional
+import argparse  # Permite escolher geração do relatório de ontem ou download existente.
+import os  # Lê credenciais SiTef, caminhos e configurações definidos no .env.
+import re  # Interpreta avisos de expiração e compara rótulos do diálogo NPS.
+import shutil  # Move cada planilha baixada para a pasta compartilhada de destino.
+import sys  # Registra no stderr falhas ao salvar detalhes para o pipeline.
+import time  # Controla os limites de espera ao carregar páginas e elementos SiTef.
+import unicodedata  # Compara rótulos do NPS mesmo quando variam acentos.
+from datetime import date, timedelta  # Define o período de ontem para o relatório SiTef.
+from pathlib import Path  # Monta caminhos do perfil Chromium, downloads e relatórios.
+from typing import Optional  # Tipagem do aviso de expiração, que pode não existir.
 
-from dotenv import load_dotenv
-from .telegram_notifier import enviar_mensagem
-from playwright.sync_api import (
-    Error as PlaywrightError,
-    Locator,
-    Page,
-    TimeoutError as PlaywrightTimeoutError,
-    sync_playwright,
-    expect,
+from dotenv import load_dotenv  # Carrega URL, contas e demais configurações do projeto.
+from .telegram_notifier import enviar_mensagem  # Notifica pelo Telegram sobre senha próxima do vencimento.
+from playwright.sync_api import (  # Automatiza o login e a navegação no portal SiTef.
+    Error as PlaywrightError,  # Captura falhas de navegação antes de tentar novamente.
+    Locator,  # Tipagem dos campos e botões localizados no SiTef.
+    Page,  # Tipagem da página SiTef controlada pela automação.
+    TimeoutError as PlaywrightTimeoutError,  # Trata espera expirada por campos, menu ou diálogo.
+    sync_playwright,  # Inicia o Chromium usado para acessar as contas SiTef.
+    expect,  # Confirma datas e abas selecionadas no formulário do relatório.
 )
 
 
@@ -76,6 +76,7 @@ SELETOR_XLSX = (
 #PROCURA UM ELEMENTO VISIVEL E HABILITADO, MESMO QUE ESTEJA DENTRO DE IFRAME
 #===========================================================================
 def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30) -> Locator:
+    """Localiza um controle visível e habilitado do portal, inclusive dentro de iframes."""
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
         for frame in page.frames:
@@ -94,6 +95,7 @@ def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30
 #PROCURA OS CAMPOS DE USUARIO E SENHA, MESMO QUE ESTEJA DENTRO DE IFRAME
 #===========================================================================
 def localizar_campos_login(page: Page, timeout: int = 45) -> tuple[Locator, Locator]:
+    """Encontra usuário e senha no mesmo frame do formulário OAuth do SiTef."""
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
         for frame in page.frames:
@@ -119,6 +121,7 @@ def localizar_campos_login(page: Page, timeout: int = 45) -> tuple[Locator, Loca
 
 
 def navegar_para_sitef(page: Page) -> None:
+    """Abre o portal e repete somente a navegação em caso de falha transitória."""
     for tentativa in range(1, TENTATIVAS_NAVEGACAO + 1):
         try:
             page.goto(URL_SITEF, wait_until="domcontentloaded", timeout=60_000)
@@ -134,6 +137,7 @@ def navegar_para_sitef(page: Page) -> None:
 
 
 def menu_principal_visivel(page: Page, timeout: int = 3) -> bool:
+    """Indica se a sessão atual já chegou ao menu autenticado do SiTef."""
     try:
         aguardar_locator(page, 'img[alt="grafico"]', "menu principal", timeout)
     except PlaywrightTimeoutError:
@@ -145,6 +149,7 @@ def menu_principal_visivel(page: Page, timeout: int = 3) -> bool:
 #VERIFICA SE A SESSÃO JÁ ESTÁ AUTENTICADA, CASO CONTRÁRIO FAZ O LOGIN
 #===========================================================================
 def autenticar(page: Page, usuario_env: str) -> None:
+    """Reutiliza a sessão da conta ou autentica com as credenciais do .env."""
     if menu_principal_visivel(page, timeout=10):
         print("Sessão SiTef já autenticada.")
         return
@@ -167,6 +172,7 @@ def autenticar(page: Page, usuario_env: str) -> None:
                 return
             if tentativa == TENTATIVAS_LOCALIZAR_LOGIN:
                 raise
+            # Recarregar antes de preencher evita reenviar credenciais ou ações de relatório.
             print(
                 "Campos de login não apareceram; recarregando o portal "
                 "antes de tentar novamente."
@@ -194,6 +200,7 @@ def autenticar(page: Page, usuario_env: str) -> None:
 def ler_dias_para_expirar(
     page: Page, timeout: int = 10
 ) -> Optional[int]:
+    """Extrai dos avisos do portal quantos dias faltam para a senha expirar."""
     padroes = (
         re.compile(
             r"\bsenha\b.{0,100}?\b(?:expir\w*|venc\w*)\b"
@@ -235,6 +242,7 @@ def ler_dias_para_expirar(
 #ABRE A PAGINA DE DOWNLOADS, FECHANDO O DIALOGO NPS SE NECESSARIO
 #===========================================================================
 def abrir_pagina_downloads(page: Page) -> Locator:
+    """Dispensa um NPS opcional e abre a lista de arquivos para download."""
     fechar_dialogo_nps(page)
     icone_download = aguardar_locator(page, 'img[alt="download"]', "ícone Downloads")
     icone_download.hover()
@@ -249,6 +257,11 @@ def abrir_pagina_downloads(page: Page) -> Locator:
 #FECHA O DIALOGO NPS, SE ESTIVER ABERTO, PROCURANDO UM BOTAO DE FECHAR OU CANCELAR (NPS É UM DIALOGO DE PESQUISA DE SATISFAÇÃO QUE BLOQUEIA A PAGINA)
 #====================================================================================================================================================
 def fechar_dialogo_nps(page: Page) -> None:
+    """Fecha o NPS se existir; prioriza adiá-lo e nunca envia uma avaliação."""
+    rotulos_adiar = (
+        "lembrar depois",
+        "remind me later",
+    )
     rotulos_dispensa = (
         "fechar",
         "close",
@@ -263,69 +276,89 @@ def fechar_dialogo_nps(page: Page) -> None:
         "nao desejo responder",
         "pular",
         "skip",
+        *rotulos_adiar,
     )
+
+    def normalizar_rotulo(rotulo: str) -> str:
+        """Padroniza o texto dos botões do NPS antes de compará-los."""
+        rotulo = unicodedata.normalize("NFKD", rotulo)
+        rotulo = "".join(
+            caractere
+            for caractere in rotulo
+            if not unicodedata.combining(caractere)
+        )
+        return re.sub(r"\s+", " ", rotulo).strip().casefold()
+
     for frame in page.frames:
         mascara = frame.locator("#dialogNps_modal")
         if not mascara.count() or not mascara.is_visible():
             continue
 
         dialogo = frame.locator("#dialogNps")
-        botao_fechar = dialogo.locator(".ui-dialog-titlebar-close").first
-        if not botao_fechar.count() or not botao_fechar.is_visible():
-            botao_fechar = None
-            controles = dialogo.locator(
-                "button:visible, a:visible, "
-                "input[type='button']:visible, input[type='submit']:visible"
+        botao_adiar = None
+        botao_dispensa = None
+        controles = dialogo.locator(
+            "button:visible, a:visible, "
+            "input[type='button']:visible, input[type='submit']:visible"
+        )
+        for indice in range(controles.count()):
+            candidato = controles.nth(indice)
+            if not candidato.is_enabled():
+                continue
+            rotulo = normalizar_rotulo(
+                candidato.get_attribute("aria-label")
+                or candidato.get_attribute("title")
+                or candidato.get_attribute("value")
+                or candidato.inner_text(timeout=500)
             )
-            for indice in range(controles.count()):
-                candidato = controles.nth(indice)
-                if not candidato.is_enabled():
-                    continue
-                rotulo = (
-                    candidato.get_attribute("aria-label")
-                    or candidato.get_attribute("title")
-                    or candidato.get_attribute("value")
-                    or candidato.inner_text(timeout=500)
-                )
-                rotulo = unicodedata.normalize("NFKD", rotulo)
-                rotulo = "".join(
-                    caractere
-                    for caractere in rotulo
-                    if not unicodedata.combining(caractere)
-                )
-                rotulo = re.sub(r"\s+", " ", rotulo).strip().casefold()
-                if any(
-                    rotulo == permitido
-                    or rotulo.startswith(f"{permitido} ")
-                    for permitido in rotulos_dispensa
-                ):
-                    botao_fechar = candidato
-                    break
+            if any(
+                rotulo == permitido
+                or rotulo.startswith(f"{permitido} ")
+                for permitido in rotulos_adiar
+            ):
+                botao_adiar = candidato
+                break
+            if botao_dispensa is None and any(
+                rotulo == permitido
+                or rotulo.startswith(f"{permitido} ")
+                for permitido in rotulos_dispensa
+            ):
+                botao_dispensa = candidato
 
-        if botao_fechar is not None:
-            botao_fechar.click(timeout=5_000)
+        botao_titulo = dialogo.locator(".ui-dialog-titlebar-close").first
+        # "Lembrar depois" descarta a pesquisa sem enviar uma resposta.
+        if botao_adiar is not None:
+            botao_adiar.click(timeout=5_000)
+        elif botao_dispensa is not None:
+            botao_dispensa.click(timeout=5_000)
+        elif botao_titulo.count() and botao_titulo.is_visible():
+            botao_titulo.click(timeout=5_000)
         else:
             page.keyboard.press("Escape")
 
         try:
-            mascara.wait_for(state="hidden", timeout=5_000)
-        except PlaywrightTimeoutError as erro:
-            botoes_visiveis = dialogo.locator("button:visible, a:visible")
-            rotulos = []
-            for indice in range(botoes_visiveis.count()):
-                botao = botoes_visiveis.nth(indice)
-                rotulo = (
-                    botao.get_attribute("aria-label")
-                    or botao.get_attribute("title")
-                    or botao.inner_text(timeout=500)
-                ).strip()
-                if rotulo:
-                    rotulos.append(rotulo)
-            detalhes = ", ".join(rotulos) if rotulos else "nenhum botão visível"
-            raise RuntimeError(
-                "O diálogo NPS do SiTef continuou bloqueando a página "
-                f"após a tentativa de fechá-lo ({detalhes})."
-            ) from erro
+            mascara.wait_for(state="hidden", timeout=10_000)
+        except PlaywrightTimeoutError:
+            page.keyboard.press("Escape")
+            try:
+                mascara.wait_for(state="hidden", timeout=5_000)
+            except PlaywrightTimeoutError as erro:
+                botoes_visiveis = dialogo.locator("button:visible, a:visible")
+                rotulos = []
+                for indice in range(botoes_visiveis.count()):
+                    botao = botoes_visiveis.nth(indice)
+                    rotulo = (
+                        botao.get_attribute("aria-label")
+                        or botao.get_attribute("title")
+                        or botao.inner_text(timeout=500)
+                    ).strip()
+                    if rotulo:
+                        rotulos.append(rotulo)
+                detalhes = ", ".join(rotulos) if rotulos else "nenhum botão visível"
+                raise RuntimeError(
+                    "O diálogo NPS do SiTef continuou bloqueando a página "
+                    f"após tentar dispensá-lo ({detalhes})."
+                ) from erro
         print("Diálogo NPS do SiTef fechado.")
         return
 
@@ -333,6 +366,7 @@ def fechar_dialogo_nps(page: Page) -> None:
 #GERA O RELATORIO DE ONTEM, SELECIONANDO O PERIODO E CLICANDO PARA GERAR O ARQUIVO
 #==================================================================================
 def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
+    """Pesquisa o período informado no SiTef e solicita a exportação em XLSX."""
     fechar_dialogo_nps(page)
     aguardar_locator(page, 'img[alt="grafico"]', "menu Transações").hover()
     aguardar_locator(
@@ -387,6 +421,7 @@ def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
 #ESTA FUNÇÃO PROCURA UM NOME DE ARQUIVO DISPONÍVEL NA PASTA, ADICIONANDO (1), (2), ETC. SE NECESSÁRIO
 #====================================================================================================
 def caminho_disponivel(pasta: Path, nome: str) -> Path:
+    """Escolhe um nome livre para não sobrescrever downloads anteriores."""
     candidato = pasta / nome
     contador = 1
     while candidato.exists():
@@ -398,6 +433,7 @@ def caminho_disponivel(pasta: Path, nome: str) -> Path:
 #BAIXA O ARQUIVO DE DETALHES E MOVE PARA A PASTA DE DESTINO, E REGISTRA O CAMINHO NO MANIFESTO DE DOWNLOADS SE CONFIGURADO
 #=========================================================================================================================
 def baixar_e_mover(page: Page, usuario_env: str) -> Path:
+    """Baixa o XLSX de detalhes, arquiva-o e registra a conta no manifesto."""
     botao_baixar = abrir_pagina_downloads(page)
     with page.expect_download(timeout=180_000) as evento_download:
         botao_baixar.click()
@@ -437,6 +473,7 @@ def baixar_e_mover(page: Page, usuario_env: str) -> Path:
 #ABRE O NAVEGADOR, AUTENTICA, GERA O RELATORIO DE ONTEM SE NECESSARIO, BAIXA O ARQUIVO E MOVE PARA A PASTA DE DESTINO
 #====================================================================================================================
 def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None:
+    """Processa uma conta com seu perfil Chromium e arquiva o relatório baixado."""
     sufixo = "_acm" if usuario_env == "USU_ACM" else "_pjeu"
     perfil = CAMINHO_PERFIL.with_name(CAMINHO_PERFIL.name + sufixo)
     perfil.mkdir(parents=True, exist_ok=True)
@@ -492,6 +529,7 @@ def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None
 #PERMITE ESCOLHER O MODO DE EXECUÇÃO, POR ARGUMENTO OU INTERATIVAMENTE NA LINHA DE COMANDO, SE RODADO DIRETAMENTE (SEM USAR .BAT NO AGENDADOR)
 #=============================================================================================================================================
 def escolher_modo() -> str:
+    """Obtém o modo pelo argumento do agendador ou por pergunta interativa."""
     parser = argparse.ArgumentParser(description="Automação de downloads do portal SiTef.")
     parser.add_argument(
         "modo",
@@ -515,6 +553,7 @@ def escolher_modo() -> str:
 #VALIDA URL_SITEF E INICIA O PROCESSAMENTO DAS CONTAS CONFIGURADAS
 #================================================================================================================
 def main() -> None:
+    """Processa PJEU e ACM em sequência e registra falhas para o pipeline."""
     try:
         if not URL_SITEF:
             raise ValueError("Configure URL_SITEF no arquivo .env.")

@@ -1,28 +1,28 @@
-import argparse
-from contextlib import contextmanager
-from datetime import datetime, timedelta
-from decimal import Decimal
-import os
-from pathlib import Path
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
-import traceback
-from typing import Generator
+import argparse  # Seleciona o modo de gerar ou baixar os relatórios SiTef.
+from contextlib import contextmanager  # Mantém o bloqueio ativo durante toda a execução.
+from datetime import datetime, timedelta  # Define o período do relatório e a duração do pipeline.
+from decimal import Decimal  # Preserva a precisão dos valores monetários enviados ao Oracle.
+import os  # Lê configurações do .env e prepara o ambiente do processo do app.
+from pathlib import Path  # Monta caminhos dos downloads, arquivos e pastas temporárias.
+import re  # Remove credenciais de produção dos erros enviados no resumo.
+import shutil  # Copia relatórios arquivados para a pasta temporária de carga.
+import subprocess  # Executa o app Playwright que baixa relatórios PJEU e ACM.
+import sys  # Reutiliza o Python ativo e lê o modo passado ao pipeline.
+import tempfile  # Cria uma pasta isolada para cada execução e seus relatórios.
+import traceback  # Registra o detalhe técnico de falhas na execução.
+from typing import Generator  # Tipagem do gerador usado pelo bloqueio do pipeline.
 
-from dotenv import load_dotenv
-from filelock import FileLock, Timeout
-import pandas as pd
+from dotenv import load_dotenv  # Carrega configurações Oracle, Telegram e diretórios do projeto.
+from filelock import FileLock, Timeout  # Impede que disparos agendados executem juntos.
+import pandas as pd  # Converte as linhas transformadas em valores preparados para o Oracle.
 
-from .conector import (
-    CHAVE_UNICA_PJEU,
-    COLUNAS_TABELA_PJEU,
-    inserir_transacoes,
+from automacao_sitef.conector import (  # Integra as transações SiTef com as tabelas Oracle.
+    CHAVE_UNICA_PJEU,  # Define a chave usada para identificar transações já carregadas.
+    COLUNAS_TABELA_PJEU,  # Mantém a ordem das colunas exigida pela tabela de destino.
+    inserir_transacoes,  # Faz o MERGE das transações na tabela da conta correspondente.
 )
-from .transformacao import transformar_arquivo
-from .telegram_notifier import enviar_mensagem
+from .transformacao import transformar_arquivo  # Converte os XLSX baixados para o formato Oracle.
+from .telegram_notifier import enviar_mensagem  # Envia o resultado da carga PJEU/ACM pelo Telegram.
 
 
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
@@ -31,7 +31,7 @@ load_dotenv(PASTA_PROJETO / ".env")
 CONTAS = ("PJEU", "ACM")
 
 def formatar_relatorio_execucao(resumo: dict) -> str:
-    """Monta o relatório final sem exibir os nomes dos arquivos."""
+    """Monta o resumo Telegram com downloads e cargas, sem expor nomes de arquivos."""
     inicio = resumo["inicio"]
     fim = resumo["fim"]
     duracao = int((fim - inicio).total_seconds())
@@ -178,7 +178,7 @@ def _milhar(numero: int) -> str:
 
 
 def resumir_erro(erro: str) -> str:
-    """Limita o erro enviado e remove valores de credenciais configuradas."""
+    """Remove credenciais e limita o detalhe técnico antes de enviá-lo ao Telegram."""
     for variavel in (
         "PASS_PJEU",
         "PASS_ACM",
@@ -199,7 +199,7 @@ def resumir_erro(erro: str) -> str:
 
 
 def registrar_downloads_parciais(manifesto: Path, resumo: dict) -> None:
-    """Registra no resumo os arquivos que o app conseguiu baixar antes de falhar."""
+    """Preserva no resumo os downloads concluídos antes de uma falha no app."""
     if not manifesto.is_file():
         return
 
@@ -216,7 +216,7 @@ def registrar_downloads_parciais(manifesto: Path, resumo: dict) -> None:
 
 @contextmanager
 def bloquear_execucao() -> Generator[None, None, None]:
-    """Garante que apenas uma execução do pipeline rode por vez em cada sistema."""
+    """Evita que dois disparos agendados carreguem relatórios simultaneamente."""
     lock = FileLock(str(PASTA_PROJETO / ".sitef_pipeline.lock"))
     try:
         lock.acquire(timeout=0)
@@ -231,7 +231,8 @@ def bloquear_execucao() -> Generator[None, None, None]:
         lock.release()
 
 def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
-    """Valida e converte um relatório SiTef para a estrutura Oracle compartilhada."""
+    """Valida a estrutura SiTef e converte cada linha aos tipos esperados pelo Oracle."""
+    # O nome da coluna difere entre a transformação e o schema Oracle.
     colunas_transformadas = tuple(
         "TERMINALLOGICA" if coluna == "TERMINALLOGICO" else coluna
         for coluna in COLUNAS_TABELA_PJEU
@@ -260,6 +261,7 @@ def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
             if pd.isna(valor):
                 linha.append(None)
                 continue
+            # Converte tipos pandas/numpy para tipos Python aceitos pelo driver Oracle.
             if isinstance(valor, pd.Timestamp):
                 valor = valor.to_pydatetime()
             elif hasattr(valor, "item"):
@@ -283,7 +285,7 @@ def copiar_downloads_manifestados(
     pasta_destino: Path,
     pasta_entrada: Path,
 ) -> dict[str, Path]:
-    """Valida os downloads registrados e copia PJEU e ACM para pastas temporárias."""
+    """Valida o manifesto do app e copia os dois relatórios para a carga isolada."""
     if not manifesto.is_file():
         raise RuntimeError("O aplicativo não registrou os arquivos baixados.")
 
@@ -320,6 +322,7 @@ def copiar_downloads_manifestados(
             "O aplicativo precisa baixar um relatório para PJEU e outro para ACM."
         )
 
+    # Mantém os arquivos arquivados intactos; a transformação usa cópias temporárias.
     for conta, arquivo in arquivos_por_conta.items():
         pasta_conta = pasta_entrada / conta
         pasta_conta.mkdir(parents=True, exist_ok=True)
@@ -329,7 +332,7 @@ def copiar_downloads_manifestados(
 
 
 def validar_destinos_relatorios(arquivos: dict[str, Path]) -> dict[str, Path]:
-    """Confere os relatórios e calcula nomes ._xlsx sem sobrescrever marcadores existentes."""
+    """Valida os dois arquivos e calcula marcadores sem sobrescrever os existentes."""
     if set(arquivos) != set(CONTAS):
         raise RuntimeError(
             "Era esperado um relatório arquivado para PJEU e outro para ACM."
@@ -364,7 +367,7 @@ def validar_destinos_relatorios(arquivos: dict[str, Path]) -> dict[str, Path]:
 
 
 def marcar_relatorios_processados(arquivos: dict[str, Path]) -> None:
-    """Renomeia os relatórios para ._xlsx e tenta restaurá-los se houver falha."""
+    """Marca ambos os relatórios após a carga e restaura nomes se a renomeação falhar."""
     renomeados = []
     try:
         destinos = validar_destinos_relatorios(arquivos)
@@ -418,6 +421,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
             pasta_entrada = Path(
                 tempfile.mkdtemp(prefix=".sitef_run_", dir=str(pasta_downloads))
             )
+            # A pasta por execução permite preservar entradas e erros para diagnóstico.
             resumo["pasta_temporaria"] = str(pasta_entrada)
             manifesto_downloads = pasta_entrada / "downloads.txt"
 
@@ -441,6 +445,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                 check=False,
             )
             if resultado_app.returncode != 0:
+                # O app registra cada download concluído antes de retornar com erro.
                 registrar_downloads_parciais(manifesto_downloads, resumo)
                 if arquivo_erro_app.is_file():
                     detalhe = arquivo_erro_app.read_text(
@@ -467,6 +472,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                 resumo["arquivos"][conta] = arquivo.name
                 resumo["downloads"][conta] = "Baixado e arquivado"
 
+            # Cada conta confirma sua carga separadamente; o MERGE protege reexecuções.
             for conta in CONTAS:
                 carga = resumo["cargas"][conta]
                 arquivos_conta = list(
@@ -504,6 +510,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                     f"{ignoradas} já existentes no Oracle de produção."
                 )
 
+            # Só marca os arquivos depois que PJEU e ACM concluíram suas cargas.
             resumo["etapa"] = "Marcação dos relatórios processados"
             marcar_relatorios_processados(arquivos_arquivados)
             concluido = True
@@ -529,6 +536,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
             resumo["pasta_temporaria"] = None
             print("Cópias de processamento temporárias removidas.")
         else:
+            # Mantém entradas e manifesto quando há falha para permitir investigação.
             if pasta_entrada is not None:
                 print(f"Entradas preservadas para análise: {pasta_entrada}")
 
@@ -546,6 +554,7 @@ def main() -> int:
         if argumentos.modo == "1"
         else "Relatório já disponível (modo 2)"
     )
+    # Inicializa o resumo como falha para produzir uma notificação mesmo em exceções.
     resumo = {
         "inicio": inicio,
         "fim": inicio,
@@ -580,6 +589,7 @@ def main() -> int:
         codigo = 1
     finally:
         resumo["fim"] = datetime.now().astimezone()
+        # A notificação é enviada após registrar resultado e horário final.
         if enviar_mensagem(formatar_relatorio_execucao(resumo)) != 0:
             print(
                 "Não foi possível enviar o relatório final pelo Telegram.",

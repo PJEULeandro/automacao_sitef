@@ -1,12 +1,12 @@
-import os
-from pathlib import Path
-from typing import Sequence
+import os  # Lê usuário, senha, DSN e caminho do cliente Oracle configurados no .env.
+from pathlib import Path  # Localiza o .env do projeto e valida o diretório do Oracle Client.
+from typing import Sequence  # Tipagem das linhas transformadas enviadas ao Oracle.
 
-import oracledb
-from dotenv import load_dotenv
+import oracledb  # Conecta ao Oracle de produção e executa o MERGE das transações.
+from dotenv import load_dotenv  # Disponibiliza as credenciais Oracle configuradas no .env.
 
 
-from .chaves import CHAVE_TRANSACAO
+from .chaves import CHAVE_TRANSACAO  # Evita reinserir no Oracle transações já carregadas.
 
 #====================================================================
 #PASTA DO PROJETO, PARA CARREGAR O .ENV E CONFIGURAR O CLIENTE ORACLE
@@ -47,6 +47,7 @@ COLUNAS_TABELA_PJEU = (
     "TERMINALLOGICO",
 )
 CHAVE_UNICA_PJEU = CHAVE_TRANSACAO
+# Cada conta grava na própria tabela Oracle, mantendo a mesma estrutura.
 DESTINOS = {
     "PJEU": "PJEU_SITEF_MOV_BAIXADO",
     "ACM": "PJEU_SITEF_MOV_BAIXADO@ACM",
@@ -56,7 +57,7 @@ DESTINOS = {
 #CONECTA AO BANCO DE PRODUÇÃO, USANDO VARIÁVEIS DO .ENV
 #===========================================================================
 def conectar_banco_producao() -> oracledb.Connection:
-    """Abre e retorna uma conexão com o banco Oracle de produção."""
+    """Valida a configuração Oracle de produção e abre uma conexão."""
     variaveis = {
         "ORACLE_PROD_USER": os.getenv("ORACLE_PROD_USER", "").strip(),
         "ORACLE_PROD_PASSWORD": os.getenv("ORACLE_PROD_PASSWORD", ""),
@@ -82,6 +83,7 @@ def conectar_banco_producao() -> oracledb.Connection:
             raise FileNotFoundError(
                 f"ORACLE_CLIENT_PATH não é uma pasta válida: {diretorio_cliente}"
             )
+        # Inicializa o cliente nativo só quando o driver ainda está em modo thin.
         if oracledb.is_thin_mode():
             oracledb.init_oracle_client(lib_dir=str(diretorio_cliente))
 
@@ -91,12 +93,13 @@ def inserir_transacoes(
     linhas: Sequence[Sequence[object]],
     conta: str,
 ) -> int:
-    """Insere transações novas no destino da conta, sem duplicar a chave."""
+    """Faz MERGE no destino da conta e retorna quantas transações novas inseriu."""
     if conta not in DESTINOS:
         raise ValueError(f"Conta sem destino Oracle configurado: {conta}")
     if not linhas:
         return 0
 
+    # Rejeita chaves vazias antes do MERGE para evitar correspondências ambíguas.
     indices_chave = tuple(
         COLUNAS_TABELA_PJEU.index(coluna) for coluna in CHAVE_UNICA_PJEU
     )
@@ -157,6 +160,7 @@ def inserir_transacoes(
         transacao_confirmada = True
     finally:
         try:
+            # Se qualquer etapa anterior falhou, desfaz a carga antes de fechar a conexão.
             if not transacao_confirmada:
                 conexao.rollback()
         finally:
@@ -168,7 +172,7 @@ def inserir_transacoes(
 def inserir_transacoes_pjeu(
     linhas: Sequence[Sequence[object]],
 ) -> int:
-    """Mantém compatibilidade com chamadas existentes para a carga PJEU."""
+    """Preserva a API antiga de carga PJEU encaminhando para a função por conta."""
     return inserir_transacoes(linhas, "PJEU")
 
 
@@ -176,7 +180,7 @@ def inserir_transacoes_pjeu(
 #TESTA A CONEXÃO COM O BANCO DE PRODUÇÃO, EXECUTANDO UM SELECT SEM RETORNAR REGISTROS
 #=================================================================================
 def testar_conexao() -> None:
-    """Executa o SELECT solicitado sem buscar nem exibir registros."""
+    """Verifica conectividade com a tabela PJEU sem exibir dados do Oracle."""
     conexao = conectar_banco_producao()
     try:
         cursor = conexao.cursor()
