@@ -1,14 +1,22 @@
-import argparse  # Permite enviar pelo terminal o status final da automação SiTef.
-import json  # Monta o corpo JSON e interpreta a confirmação da API do Telegram.
-import os  # Lê do .env o token do bot e o chat que recebe os relatórios.
-import sys  # Exibe erros de envio do resumo no fluxo padrão de erro.
-from datetime import datetime  # Acrescenta data e hora às notificações da execução.
-from pathlib import Path  # Localiza o .env com as credenciais do bot do projeto.
-from urllib.error import HTTPError, URLError  # Identifica falhas HTTP ou de rede no Telegram.
-from urllib.request import Request, urlopen  # Envia o resumo da execução à API do Telegram.
+# Lê o status final informado para uma notificação manual.
+import argparse
+# Codifica a mensagem e interpreta a resposta da API do Telegram.
+import json
+# Lê o token do bot e o chat ID das variáveis de ambiente.
+import os
+# Envia erros de notificação ao fluxo padrão de erro.
+import sys
+# Acrescenta o horário local aos avisos enviados pelo projeto.
+from datetime import datetime
+# Localiza o arquivo .env com as credenciais do bot.
+from pathlib import Path
+# Identifica falhas HTTP ou de conexão com o Telegram.
+from urllib.error import HTTPError, URLError
+# Envia o resumo da automação à API do Telegram.
+from urllib.request import Request, urlopen
 
-from dotenv import load_dotenv  # Carrega token e chat ID definidos no .env do projeto.
-
+# Carrega token e chat ID definidos no .env do projeto.
+from dotenv import load_dotenv
 
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
 load_dotenv(PASTA_PROJETO / ".env")

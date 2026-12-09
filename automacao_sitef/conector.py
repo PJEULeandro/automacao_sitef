@@ -1,21 +1,22 @@
-import os  # Lê usuário, senha, DSN e caminho do cliente Oracle configurados no .env.
-from pathlib import Path  # Localiza o .env do projeto e valida o diretório do Oracle Client.
-from typing import Sequence  # Tipagem das linhas transformadas enviadas ao Oracle.
+# Lê credenciais e configurações do Oracle definidas no .env.
+import os
+# Localiza o .env e valida o diretório do cliente Oracle.
+from pathlib import Path
+# Tipagem das linhas transformadas que serão enviadas ao banco.
+from typing import Sequence
 
-import oracledb  # Conecta ao Oracle de produção e executa o MERGE das transações.
-from dotenv import load_dotenv  # Disponibiliza as credenciais Oracle configuradas no .env.
+# Conecta ao Oracle e executa o MERGE das transações.
+import oracledb
+# Carrega as credenciais Oracle configuradas no .env.
+from dotenv import load_dotenv
 
+# Define a chave que evita duplicar transações no Oracle.
+from .chaves import CHAVE_TRANSACAO
 
-from .chaves import CHAVE_TRANSACAO  # Evita reinserir no Oracle transações já carregadas.
-
-#====================================================================
-#PASTA DO PROJETO, PARA CARREGAR O .ENV E CONFIGURAR O CLIENTE ORACLE
-#====================================================================
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
 load_dotenv(PASTA_PROJETO / ".env")
-#=============================================================================
-#COLUNAS DA TABELA PJEU_SITEF_MOV_BAIXADO, NA ORDEM EM QUE DEVEM SER INSERIDAS
-#=============================================================================
+
+# A ordem precisa corresponder às colunas usadas no INSERT do Oracle.
 COLUNAS_TABELA_PJEU = (
     "DATAHORAMOV",
     "CODIGOLOJA",
@@ -53,9 +54,6 @@ DESTINOS = {
     "ACM": "PJEU_SITEF_MOV_BAIXADO@ACM",
 }
 
-#===========================================================================
-#CONECTA AO BANCO DE PRODUÇÃO, USANDO VARIÁVEIS DO .ENV
-#===========================================================================
 def conectar_banco_producao() -> oracledb.Connection:
     """Valida a configuração Oracle de produção e abre uma conexão."""
     variaveis = {
@@ -83,7 +81,7 @@ def conectar_banco_producao() -> oracledb.Connection:
             raise FileNotFoundError(
                 f"ORACLE_CLIENT_PATH não é uma pasta válida: {diretorio_cliente}"
             )
-        # Inicializa o cliente nativo só quando o driver ainda está em modo thin.
+        # Inicializa o cliente Oracle apenas se o driver estiver em modo thin.
         if oracledb.is_thin_mode():
             oracledb.init_oracle_client(lib_dir=str(diretorio_cliente))
 
@@ -99,7 +97,7 @@ def inserir_transacoes(
     if not linhas:
         return 0
 
-    # Rejeita chaves vazias antes do MERGE para evitar correspondências ambíguas.
+    # Rejeita chaves vazias antes do MERGE para evitar duplicidades.
     indices_chave = tuple(
         COLUNAS_TABELA_PJEU.index(coluna) for coluna in CHAVE_UNICA_PJEU
     )
@@ -160,7 +158,7 @@ def inserir_transacoes(
         transacao_confirmada = True
     finally:
         try:
-            # Se qualquer etapa anterior falhou, desfaz a carga antes de fechar a conexão.
+            # Desfaz a carga se alguma etapa falhou antes do commit.
             if not transacao_confirmada:
                 conexao.rollback()
         finally:
@@ -176,9 +174,6 @@ def inserir_transacoes_pjeu(
     return inserir_transacoes(linhas, "PJEU")
 
 
-#=================================================================================
-#TESTA A CONEXÃO COM O BANCO DE PRODUÇÃO, EXECUTANDO UM SELECT SEM RETORNAR REGISTROS
-#=================================================================================
 def testar_conexao() -> None:
     """Verifica conectividade com a tabela PJEU sem exibir dados do Oracle."""
     conexao = conectar_banco_producao()

@@ -1,23 +1,42 @@
-import argparse  # Permite escolher geração do relatório de ontem ou download existente.
-import os  # Lê credenciais SiTef, caminhos e configurações definidos no .env.
-import re  # Interpreta avisos de expiração e compara rótulos do diálogo NPS.
-import shutil  # Move cada planilha baixada para a pasta compartilhada de destino.
-import sys  # Registra no stderr falhas ao salvar detalhes para o pipeline.
-import time  # Controla os limites de espera ao carregar páginas e elementos SiTef.
-import unicodedata  # Compara rótulos do NPS mesmo quando variam acentos.
-from datetime import date, timedelta  # Define o período de ontem para o relatório SiTef.
-from pathlib import Path  # Monta caminhos do perfil Chromium, downloads e relatórios.
-from typing import Optional  # Tipagem do aviso de expiração, que pode não existir.
+# Lê o modo do relatório informado na linha de comando.
+import argparse
+# Lê credenciais SiTef e caminhos das variáveis de ambiente.
+import os
+# Interpreta avisos do portal e rótulos do diálogo NPS.
+import re
+# Move relatórios baixados para a pasta compartilhada.
+import shutil
+# Registra erros para o pipeline.
+import sys
+# Controla esperas pelo carregamento do portal e seus controles.
+import time
+# Normaliza acentos dos botões do diálogo NPS.
+import unicodedata
+# Calcula o período do relatório de ontem.
+from datetime import date, timedelta
+# Monta caminhos dos perfis e arquivos do relatório.
+from pathlib import Path
+# Tipa o aviso de expiração, que pode não ser encontrado.
+from typing import Optional
 
-from dotenv import load_dotenv  # Carrega URL, contas e demais configurações do projeto.
-from .telegram_notifier import enviar_mensagem  # Notifica pelo Telegram sobre senha próxima do vencimento.
-from playwright.sync_api import (  # Automatiza o login e a navegação no portal SiTef.
-    Error as PlaywrightError,  # Captura falhas de navegação antes de tentar novamente.
-    Locator,  # Tipagem dos campos e botões localizados no SiTef.
-    Page,  # Tipagem da página SiTef controlada pela automação.
-    TimeoutError as PlaywrightTimeoutError,  # Trata espera expirada por campos, menu ou diálogo.
-    sync_playwright,  # Inicia o Chromium usado para acessar as contas SiTef.
-    expect,  # Confirma datas e abas selecionadas no formulário do relatório.
+# Carrega URL do portal, contas e demais configurações do projeto.
+from dotenv import load_dotenv
+# Envia alertas de expiração de senha ao chat do projeto.
+from .telegram_notifier import enviar_mensagem
+# Fornece controles de navegador para automatizar o portal SiTef.
+from playwright.sync_api import (
+    # Identifica falhas de navegação antes das tentativas limitadas.
+    Error as PlaywrightError,
+    # Tipa localizadores de controles do portal.
+    Locator,
+    # Tipa a página SiTef controlada pela automação.
+    Page,
+    # Identifica esperas expiradas por elementos do portal.
+    TimeoutError as PlaywrightTimeoutError,
+    # Inicia o Chromium usado para acessar as contas SiTef.
+    sync_playwright,
+    # Confirma datas e abas selecionadas no formulário.
+    expect,
 )
 
 
@@ -41,9 +60,6 @@ CAMINHO_PERFIL = Path(
 DIRETORIO_DOWNLOADS = Path(
     os.getenv("DIRETORIO_DOWNLOADS") or os.path.join(os.path.expanduser("~"), "Downloads")
 )
-# DIRETORIO_DOWNLOADS = Path(
-#     os.getenv("DIRETORIO_DOWNLOADS") or r"\\10.1.10.100\arquivos\registrossitef"
-# )
 PASTA_DESTINO = Path(
     os.getenv("PASTA_DESTINO") or r"\\10.1.10.100\arquivos\registrossitef"
 )
@@ -72,11 +88,8 @@ SELETOR_XLSX = (
     "img[alt*='excel' i], img[src*='excel' i]"
 )
 
-#===========================================================================
-#PROCURA UM ELEMENTO VISIVEL E HABILITADO, MESMO QUE ESTEJA DENTRO DE IFRAME
-#===========================================================================
 def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30) -> Locator:
-    """Localiza um controle visível e habilitado do portal, inclusive dentro de iframes."""
+    """Localiza controles visíveis e habilitados, inclusive em iframes."""
     limite = time.monotonic() + timeout
     while time.monotonic() < limite:
         for frame in page.frames:
@@ -91,9 +104,6 @@ def aguardar_locator(page: Page, seletor: str, descricao: str, timeout: int = 30
         f"após {timeout} segundos (seletor: {seletor})."
     )
 
-#===========================================================================
-#PROCURA OS CAMPOS DE USUARIO E SENHA, MESMO QUE ESTEJA DENTRO DE IFRAME
-#===========================================================================
 def localizar_campos_login(page: Page, timeout: int = 45) -> tuple[Locator, Locator]:
     """Encontra usuário e senha no mesmo frame do formulário OAuth do SiTef."""
     limite = time.monotonic() + timeout
@@ -145,9 +155,6 @@ def menu_principal_visivel(page: Page, timeout: int = 3) -> bool:
     return True
 
 
-#===========================================================================
-#VERIFICA SE A SESSÃO JÁ ESTÁ AUTENTICADA, CASO CONTRÁRIO FAZ O LOGIN
-#===========================================================================
 def autenticar(page: Page, usuario_env: str) -> None:
     """Reutiliza a sessão da conta ou autentica com as credenciais do .env."""
     if menu_principal_visivel(page, timeout=10):
@@ -172,7 +179,7 @@ def autenticar(page: Page, usuario_env: str) -> None:
                 return
             if tentativa == TENTATIVAS_LOCALIZAR_LOGIN:
                 raise
-            # Recarregar antes de preencher evita reenviar credenciais ou ações de relatório.
+            # Recarregar evita repetir credenciais ou ações do relatório.
             print(
                 "Campos de login não apareceram; recarregando o portal "
                 "antes de tentar novamente."
@@ -194,9 +201,6 @@ def autenticar(page: Page, usuario_env: str) -> None:
     )
     print("Login concluído.")
 
-#===============================================================================================================
-#TENTA LER O TEXTO QUE INDICA QUANTOS DIAS FALTAM PARA A SENHA EXPIRAR, E ENVIA UM AVISO SE FALTAREM POUCOS DIAS
-#===============================================================================================================
 def ler_dias_para_expirar(
     page: Page, timeout: int = 10
 ) -> Optional[int]:
@@ -238,9 +242,6 @@ def ler_dias_para_expirar(
     )
     return None
 
-#===========================================================================
-#ABRE A PAGINA DE DOWNLOADS, FECHANDO O DIALOGO NPS SE NECESSARIO
-#===========================================================================
 def abrir_pagina_downloads(page: Page) -> Locator:
     """Dispensa um NPS opcional e abre a lista de arquivos para download."""
     fechar_dialogo_nps(page)
@@ -253,9 +254,6 @@ def abrir_pagina_downloads(page: Page) -> Locator:
         page, SELETOR_BOTAO_DOWNLOAD, "botão de download da primeira linha"
     )
 
-#====================================================================================================================================================
-#FECHA O DIALOGO NPS, SE ESTIVER ABERTO, PROCURANDO UM BOTAO DE FECHAR OU CANCELAR (NPS É UM DIALOGO DE PESQUISA DE SATISFAÇÃO QUE BLOQUEIA A PAGINA)
-#====================================================================================================================================================
 def fechar_dialogo_nps(page: Page) -> None:
     """Fecha o NPS se existir; prioriza adiá-lo e nunca envia uma avaliação."""
     rotulos_adiar = (
@@ -326,7 +324,7 @@ def fechar_dialogo_nps(page: Page) -> None:
                 botao_dispensa = candidato
 
         botao_titulo = dialogo.locator(".ui-dialog-titlebar-close").first
-        # "Lembrar depois" descarta a pesquisa sem enviar uma resposta.
+        # O botão adia a pesquisa sem enviar uma avaliação.
         if botao_adiar is not None:
             botao_adiar.click(timeout=5_000)
         elif botao_dispensa is not None:
@@ -362,9 +360,6 @@ def fechar_dialogo_nps(page: Page) -> None:
         print("Diálogo NPS do SiTef fechado.")
         return
 
-#==================================================================================
-#GERA O RELATORIO DE ONTEM, SELECIONANDO O PERIODO E CLICANDO PARA GERAR O ARQUIVO
-#==================================================================================
 def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
     """Pesquisa o período informado no SiTef e solicita a exportação em XLSX."""
     fechar_dialogo_nps(page)
@@ -417,9 +412,6 @@ def gerar_relatorio_ontem(page: Page, ontem: str) -> None:
     aguardar_locator(page, SELETOR_XLSX, "opção de exportação XLSX").click()
     print("Geração do arquivo XLSX solicitada.")
 
-#====================================================================================================
-#ESTA FUNÇÃO PROCURA UM NOME DE ARQUIVO DISPONÍVEL NA PASTA, ADICIONANDO (1), (2), ETC. SE NECESSÁRIO
-#====================================================================================================
 def caminho_disponivel(pasta: Path, nome: str) -> Path:
     """Escolhe um nome livre para não sobrescrever downloads anteriores."""
     candidato = pasta / nome
@@ -429,9 +421,6 @@ def caminho_disponivel(pasta: Path, nome: str) -> Path:
         contador += 1
     return candidato
 
-#=========================================================================================================================
-#BAIXA O ARQUIVO DE DETALHES E MOVE PARA A PASTA DE DESTINO, E REGISTRA O CAMINHO NO MANIFESTO DE DOWNLOADS SE CONFIGURADO
-#=========================================================================================================================
 def baixar_e_mover(page: Page, usuario_env: str) -> Path:
     """Baixa o XLSX de detalhes, arquiva-o e registra a conta no manifesto."""
     botao_baixar = abrir_pagina_downloads(page)
@@ -461,7 +450,6 @@ def baixar_e_mover(page: Page, usuario_env: str) -> Path:
 
     arquivo_destino = caminho_disponivel(PASTA_DESTINO, arquivo_local.name)
     shutil.move(str(arquivo_local), str(arquivo_destino))
-    # arquivo_destino = arquivo_local
     manifesto_downloads = os.getenv("SITEF_MANIFEST_DOWNLOADS")
     if manifesto_downloads:
         with Path(manifesto_downloads).open("a", encoding="utf-8") as arquivo_manifesto:
@@ -469,9 +457,6 @@ def baixar_e_mover(page: Page, usuario_env: str) -> Path:
     print(f"Arquivo de {usuario_env} movido para: {arquivo_destino}")
     return arquivo_destino
 
-#====================================================================================================================
-#ABRE O NAVEGADOR, AUTENTICA, GERA O RELATORIO DE ONTEM SE NECESSARIO, BAIXA O ARQUIVO E MOVE PARA A PASTA DE DESTINO
-#====================================================================================================================
 def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None:
     """Processa uma conta com seu perfil Chromium e arquiva o relatório baixado."""
     sufixo = "_acm" if usuario_env == "USU_ACM" else "_pjeu"
@@ -525,9 +510,6 @@ def processar_conta(playwright, usuario_env: str, modo: str, ontem: str) -> None
     finally:
         contexto.close()
 
-#=============================================================================================================================================
-#PERMITE ESCOLHER O MODO DE EXECUÇÃO, POR ARGUMENTO OU INTERATIVAMENTE NA LINHA DE COMANDO, SE RODADO DIRETAMENTE (SEM USAR .BAT NO AGENDADOR)
-#=============================================================================================================================================
 def escolher_modo() -> str:
     """Obtém o modo pelo argumento do agendador ou por pergunta interativa."""
     parser = argparse.ArgumentParser(description="Automação de downloads do portal SiTef.")
@@ -549,9 +531,6 @@ def escolher_modo() -> str:
         raise ValueError("Opção inválida. Execute novamente e escolha 1 ou 2.")
     return modo
 
-#================================================================================================================
-#VALIDA URL_SITEF E INICIA O PROCESSAMENTO DAS CONTAS CONFIGURADAS
-#================================================================================================================
 def main() -> None:
     """Processa PJEU e ACM em sequência e registra falhas para o pipeline."""
     try:

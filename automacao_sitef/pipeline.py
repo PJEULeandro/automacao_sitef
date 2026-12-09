@@ -1,28 +1,50 @@
-import argparse  # Seleciona o modo de gerar ou baixar os relatórios SiTef.
-from contextlib import contextmanager  # Mantém o bloqueio ativo durante toda a execução.
-from datetime import datetime, timedelta  # Define o período do relatório e a duração do pipeline.
-from decimal import Decimal  # Preserva a precisão dos valores monetários enviados ao Oracle.
-import os  # Lê configurações do .env e prepara o ambiente do processo do app.
-from pathlib import Path  # Monta caminhos dos downloads, arquivos e pastas temporárias.
-import re  # Remove credenciais de produção dos erros enviados no resumo.
-import shutil  # Copia relatórios arquivados para a pasta temporária de carga.
-import subprocess  # Executa o app Playwright que baixa relatórios PJEU e ACM.
-import sys  # Reutiliza o Python ativo e lê o modo passado ao pipeline.
-import tempfile  # Cria uma pasta isolada para cada execução e seus relatórios.
-import traceback  # Registra o detalhe técnico de falhas na execução.
-from typing import Generator  # Tipagem do gerador usado pelo bloqueio do pipeline.
+# Lê o modo de execução informado ao pipeline.
+import argparse
+# Mantém o bloqueio exclusivo durante a execução.
+from contextlib import contextmanager
+# Calcula o período do relatório e a duração da execução.
+from datetime import datetime, timedelta
+# Preserva a precisão dos valores monetários enviados ao Oracle.
+from decimal import Decimal
+# Lê configurações do .env e prepara o ambiente do app.
+import os
+# Monta caminhos de relatórios, downloads e pastas temporárias.
+from pathlib import Path
+# Redige credenciais em mensagens de erro.
+import re
+# Copia relatórios arquivados para a pasta temporária de carga.
+import shutil
+# Executa o app Playwright que baixa relatórios PJEU e ACM.
+import subprocess
+# Reutiliza o interpretador Python e acessa argumentos do processo.
+import sys
+# Cria uma pasta isolada para os arquivos de cada execução.
+import tempfile
+# Registra detalhes técnicos de falhas no pipeline.
+import traceback
+# Tipagem do gerador usado pelo bloqueio da execução.
+from typing import Generator
 
-from dotenv import load_dotenv  # Carrega configurações Oracle, Telegram e diretórios do projeto.
-from filelock import FileLock, Timeout  # Impede que disparos agendados executem juntos.
-import pandas as pd  # Converte as linhas transformadas em valores preparados para o Oracle.
+# Carrega configurações Oracle, Telegram e diretórios do projeto.
+from dotenv import load_dotenv
+# Impede disparos agendados simultâneos do pipeline.
+from filelock import FileLock, Timeout
+# Converte relatórios em linhas para carga no Oracle.
+import pandas as pd
 
-from automacao_sitef.conector import (  # Integra as transações SiTef com as tabelas Oracle.
-    CHAVE_UNICA_PJEU,  # Define a chave usada para identificar transações já carregadas.
-    COLUNAS_TABELA_PJEU,  # Mantém a ordem das colunas exigida pela tabela de destino.
-    inserir_transacoes,  # Faz o MERGE das transações na tabela da conta correspondente.
+# Integra as transações SiTef às tabelas Oracle de cada conta.
+from automacao_sitef.conector import (
+    # Identifica transações já carregadas no banco.
+    CHAVE_UNICA_PJEU,
+    # Preserva a ordem das colunas exigida pelo Oracle.
+    COLUNAS_TABELA_PJEU,
+    # Insere transações novas na tabela da conta correspondente.
+    inserir_transacoes,
 )
-from .transformacao import transformar_arquivo  # Converte os XLSX baixados para o formato Oracle.
-from .telegram_notifier import enviar_mensagem  # Envia o resultado da carga PJEU/ACM pelo Telegram.
+# Converte os XLSX baixados para o formato esperado pelo Oracle.
+from .transformacao import transformar_arquivo
+# Envia o resultado das cargas PJEU e ACM pelo Telegram.
+from .telegram_notifier import enviar_mensagem
 
 
 PASTA_PROJETO = Path(__file__).resolve().parents[1]
@@ -122,61 +144,6 @@ def _milhar(numero: int) -> str:
     """Formata números inteiros com ponto como separador de milhar."""
     return f"{numero:,}".replace(",", ".")
 
-# def formatar_relatorio_execucao(resumo: dict) -> str:
-#     """Monta a mensagem final com o resultado, os arquivos, a carga e a duração."""
-#     inicio = resumo["inicio"]
-#     fim = resumo["fim"]
-#     duracao = int((fim - inicio).total_seconds())
-#     icone = "✅" if resumo["status"] == "SUCESSO" else "❌"
-#     modo = (
-#         "Gerar relatório do dia anterior"
-#         if resumo["modo"] == "1"
-#         else "Baixar relatório disponível"
-#     )
-
-#     linhas = [
-#         f"{icone} RELATÓRIO DA AUTOMAÇÃO SITeF",
-#         f"Status: {resumo['status']}",
-#         f"Modo: {modo}",
-#         f"Período solicitado: {resumo['periodo']}",
-#         f"Início: {inicio:%d/%m/%Y %H:%M:%S}",
-#         f"Término: {fim:%d/%m/%Y %H:%M:%S}",
-#         f"Duração: {duracao // 60} min {duracao % 60} s",
-#         "",
-#     ]
-
-#     for conta in CONTAS:
-#         arquivo = resumo["arquivos"].get(conta)
-#         estado = resumo["downloads"].get(conta, "Não concluído")
-#         detalhe = f" — {arquivo}" if arquivo else ""
-#         linhas.append(f"{conta}: {estado}{detalhe}")
-
-#     linhas.extend(["", "Cargas no Oracle de produção:"])
-#     for conta in CONTAS:
-#         carga = resumo["cargas"][conta]
-#         linhas.append(f"{conta} — status: {carga['status']}")
-#         linhas.append(f"{conta} — linhas processadas: {carga['linhas']}")
-#         if carga["inseridas"] is not None:
-#             linhas.append(
-#                 f"{conta} — transações inseridas: {carga['inseridas']}"
-#             )
-#             linhas.append(f"{conta} — já existentes: {carga['ignoradas']}")
-#     if resumo["erro"]:
-#         linhas.extend(
-#             [
-#                 "",
-#                 f"Etapa da falha: {resumo['etapa']}",
-#                 f"Detalhe: {resumo['erro']}",
-#             ]
-#         )
-#     if resumo["pasta_temporaria"]:
-#         linhas.append(
-#             f"Pasta temporária restante: {resumo['pasta_temporaria']}"
-#         )
-
-#     return "\n".join(linhas)
-
-
 def resumir_erro(erro: str) -> str:
     """Remove credenciais e limita o detalhe técnico antes de enviá-lo ao Telegram."""
     for variavel in (
@@ -232,7 +199,7 @@ def bloquear_execucao() -> Generator[None, None, None]:
 
 def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
     """Valida a estrutura SiTef e converte cada linha aos tipos esperados pelo Oracle."""
-    # O nome da coluna difere entre a transformação e o schema Oracle.
+    # A transformação e o Oracle usam nomes diferentes para este campo.
     colunas_transformadas = tuple(
         "TERMINALLOGICA" if coluna == "TERMINALLOGICO" else coluna
         for coluna in COLUNAS_TABELA_PJEU
@@ -261,7 +228,7 @@ def linhas_para_oracle(df: pd.DataFrame) -> list[tuple]:
             if pd.isna(valor):
                 linha.append(None)
                 continue
-            # Converte tipos pandas/numpy para tipos Python aceitos pelo driver Oracle.
+            # Converte valores pandas e numpy para tipos aceitos pelo driver.
             if isinstance(valor, pd.Timestamp):
                 valor = valor.to_pydatetime()
             elif hasattr(valor, "item"):
@@ -322,7 +289,7 @@ def copiar_downloads_manifestados(
             "O aplicativo precisa baixar um relatório para PJEU e outro para ACM."
         )
 
-    # Mantém os arquivos arquivados intactos; a transformação usa cópias temporárias.
+    # Mantém o arquivo arquivado intacto durante a transformação e carga.
     for conta, arquivo in arquivos_por_conta.items():
         pasta_conta = pasta_entrada / conta
         pasta_conta.mkdir(parents=True, exist_ok=True)
@@ -421,7 +388,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
             pasta_entrada = Path(
                 tempfile.mkdtemp(prefix=".sitef_run_", dir=str(pasta_downloads))
             )
-            # A pasta por execução permite preservar entradas e erros para diagnóstico.
+            # A pasta permite preservar entradas e erros se a execução falhar.
             resumo["pasta_temporaria"] = str(pasta_entrada)
             manifesto_downloads = pasta_entrada / "downloads.txt"
 
@@ -445,7 +412,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                 check=False,
             )
             if resultado_app.returncode != 0:
-                # O app registra cada download concluído antes de retornar com erro.
+                # O manifesto informa quais contas baixaram antes da falha.
                 registrar_downloads_parciais(manifesto_downloads, resumo)
                 if arquivo_erro_app.is_file():
                     detalhe = arquivo_erro_app.read_text(
@@ -472,7 +439,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                 resumo["arquivos"][conta] = arquivo.name
                 resumo["downloads"][conta] = "Baixado e arquivado"
 
-            # Cada conta confirma sua carga separadamente; o MERGE protege reexecuções.
+            # O MERGE impede reinserir linhas já carregadas em reexecuções.
             for conta in CONTAS:
                 carga = resumo["cargas"][conta]
                 arquivos_conta = list(
@@ -510,7 +477,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
                     f"{ignoradas} já existentes no Oracle de produção."
                 )
 
-            # Só marca os arquivos depois que PJEU e ACM concluíram suas cargas.
+            # Marca os arquivos somente depois das cargas das duas contas.
             resumo["etapa"] = "Marcação dos relatórios processados"
             marcar_relatorios_processados(arquivos_arquivados)
             concluido = True
@@ -536,7 +503,7 @@ def executar_pipeline(modo: str, resumo: dict) -> int:
             resumo["pasta_temporaria"] = None
             print("Cópias de processamento temporárias removidas.")
         else:
-            # Mantém entradas e manifesto quando há falha para permitir investigação.
+            # Preserva as entradas para investigar falhas sem repetir downloads.
             if pasta_entrada is not None:
                 print(f"Entradas preservadas para análise: {pasta_entrada}")
 
@@ -554,7 +521,7 @@ def main() -> int:
         if argumentos.modo == "1"
         else "Relatório já disponível (modo 2)"
     )
-    # Inicializa o resumo como falha para produzir uma notificação mesmo em exceções.
+    # Parte de falha para notificar corretamente caso ocorra uma exceção.
     resumo = {
         "inicio": inicio,
         "fim": inicio,
@@ -589,7 +556,7 @@ def main() -> int:
         codigo = 1
     finally:
         resumo["fim"] = datetime.now().astimezone()
-        # A notificação é enviada após registrar resultado e horário final.
+        # Envia o resumo depois de registrar o resultado e o horário final.
         if enviar_mensagem(formatar_relatorio_execucao(resumo)) != 0:
             print(
                 "Não foi possível enviar o relatório final pelo Telegram.",
