@@ -43,7 +43,7 @@ RUN echo "TZ=${TZ}" >> /etc/cron.d/sitef-crontab \
     && echo "ORACLE_HOME=/opt/oracle/instantclient_23_26" >> /etc/cron.d/sitef-crontab \
     && echo "LD_LIBRARY_PATH=/opt/oracle/instantclient_23_26" >> /etc/cron.d/sitef-crontab \
     && echo "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin:/opt/oracle/instantclient_23_26" >> /etc/cron.d/sitef-crontab \
-    && echo "*/2 * * * * root cd /app && . /app/.env.cron && python3 -m automacao_sitef.pipeline >> /var/log/cron.log 2>&1" >> /etc/cron.d/sitef-crontab \
+    && echo "30 7 * * * root cd /app && . /app/.env.cron && python3 -m automacao_sitef.pipeline >> /var/log/cron.log 2>&1" >> /etc/cron.d/sitef-crontab \
     && echo "" >> /etc/cron.d/sitef-crontab
 RUN chmod 0644 /etc/cron.d/sitef-crontab 
 RUN touch /var/log/cron.log
